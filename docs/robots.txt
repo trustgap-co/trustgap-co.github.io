@@ -1,0 +1,3 @@
+User-agent: *
+Allow: /
+Sitemap: https://trustgap.co/sitemap.xml
