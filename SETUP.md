@@ -875,6 +875,33 @@ every new dispute and for every decision made by someone else. Optional: `TEAM_D
 - **Inspection window**: the seller chooses 12 hours, 24 hours (default, `INSPECTION_HOURS`), 2 days or
   3 days. Order pages show the expected release in Lagos time; a report shows "held for review".
 
+
+## 12d. The “Ask TrustGap” assistant (AI chat bubble)
+
+A chat bubble on the public pages, payment links, order pages and seller pages (never admin, team or
+rider pages). It answers questions about TrustGap, checks pasted chats and deals for scam signs (with a
+🔴 / 🟠 / 🟢 verdict, like the safety check), and can give buyers a ready message asking the seller for a
+TrustGap link. It runs on **Claude Haiku 5.5** (Anthropic), about ₦1 an answer.
+
+**How it is kept safe:** it has no access to the database, orders, payments, logins or settings, and no
+tools: it only sees public TrustGap information (`worker/src/assistant/knowledge.js`), the conversation
+and, on a payment link, that deal's numbers (never text the seller wrote). Phone and account numbers,
+emails and links are masked on the person's phone before anything is sent, and again on the server.
+Its answers are plain text; the only links it can show are a fixed set of buttons.
+
+**Switch it on**
+1. Create an account at console.anthropic.com, add a payment card and some credit, and **set a monthly
+   spend limit** (Settings → Limits), e.g. $20 to start.
+2. Create an API key there, and in Cloudflare add it as the **Secret** `ANTHROPIC_API_KEY`. Deploy.
+   The bubble appears on the site once the Worker has the key.
+
+Optional: `ASSISTANT_DAILY_LIMIT` (default 1500 messages a day for the whole site; each connection is
+also limited to 20 an hour), `ASSISTANT_MODEL` (default `claude-haiku-5-5`), `ASSISTANT = off` to hide it.
+To change what it knows (fees, dates, rules), edit `worker/src/assistant/knowledge.js`.
+
+Admin → CRM shows what people ask (masked), kept 90 days. **Privacy policy:** add a line that chat
+messages are processed by TrustGap's AI provider (Anthropic) to answer them; ask your lawyer to approve it.
+
 ## 13. Security protections (built in)
 
 - **Where the test bar shows:** only on the deal pages (payment, tracking, rider, seller, admin, team). The
