@@ -40,6 +40,7 @@ import { openTransferAccount, latestAccount, accountView, reviewList } from '../
 import { bannersFor, readOptOut, optOut, firstName } from '../core/announcements.js';
 import { subscribe } from '../core/newsletter.js';
 import { escrowPayWebhook } from '../core/escrowpay.js';
+import { askAssistant } from '../assistant/assistant.js';
 
 const escapeHtml = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 
@@ -105,6 +106,7 @@ export function publicRoutes(r) {
     require_seller_id: ctx.config.requireSellerId,
     pay_by_transfer: ctx.config.payByTransfer,
     card_payments: ctx.config.cardPayments,
+    assistant: ctx.config.assistant.enabled,
     // Checkout step 2 asks for a NIN or BVN with date of birth, once per phone number.
     buyer_verification: ctx.config.buyerVerification,
     seller_types: ['individual', 'business'],
@@ -118,6 +120,15 @@ export function publicRoutes(r) {
   r.post('/api/leads', ({ ctx, body }) => forwardLead(ctx, body));
 
   // ---------------------------------------------------------------- buyer: the two-step link
+
+  // The assistant (chat bubble). On a payment link it also gets that deal's numbers (never seller text).
+  r.post('/api/assistant', async ({ ctx, body }) => {
+    let dealView = null;
+    if (body.page === 'deal' && /^[\w-]{8,80}$/.test(String(body.deal || ''))) {
+      try { dealView = await publicDealView(ctx, await loadDeal(ctx, body.deal)); } catch { /* unknown link: answer without it */ }
+    }
+    return askAssistant(ctx, body, { dealView });
+  });
 
   r.get('/api/deals/:token', async ({ ctx, params }) => {
     const deal = await loadDeal(ctx, params.token);

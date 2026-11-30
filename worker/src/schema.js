@@ -135,5 +135,9 @@ export const MIGRATIONS = [
   {
     "name": "0034_escrowpay_payouts.sql",
     "sql": "-- EscrowPay: a release only moves money into TrustGap's EscrowPay wallet; the seller (or, while live\n-- refunds to the original transfer aren't available, the buyer) is then paid from the wallet with a\n-- payout. The release is made once per ledger row, so a retried payout never releases twice.\nALTER TABLE ledger ADD COLUMN escrow_release_id TEXT;\n\n-- An unpaid order's EscrowPay transaction is cancelled when the order times out. If the buyer comes\n-- back to pay, a new transaction is made (this count keeps its Idempotency-Key new).\nALTER TABLE orders ADD COLUMN escrow_txn_attempt INTEGER NOT NULL DEFAULT 0;\n\n-- A seller settling what they owe from their dashboard, by bank transfer to an account number for\n-- that payment only (an EscrowPay transaction whose whole amount goes to TrustGap's wallet).\nALTER TABLE debt_payments ADD COLUMN escrow_txn_id TEXT;\nALTER TABLE debt_payments ADD COLUMN charge INTEGER;\nALTER TABLE debt_payments ADD COLUMN bank_name TEXT;\nALTER TABLE debt_payments ADD COLUMN account_number TEXT;\nALTER TABLE debt_payments ADD COLUMN account_name TEXT;\nALTER TABLE debt_payments ADD COLUMN expires_at TEXT;\nALTER TABLE debt_payments ADD COLUMN test_url TEXT;\nCREATE INDEX IF NOT EXISTS debt_payments_escrow ON debt_payments(escrow_txn_id);\n"
+  },
+  {
+    "name": "0035_assistant.sql",
+    "sql": "-- The TrustGap assistant: what people ask it (masked: no names, numbers or emails), for Admin, so the\n-- team can see what confuses people. Kept 90 days, then deleted by the timer.\nCREATE TABLE IF NOT EXISTS assistant_questions (\n  id INTEGER PRIMARY KEY,\n  page TEXT NOT NULL,\n  question TEXT NOT NULL,\n  verdict TEXT,\n  created_at TEXT NOT NULL\n);\nCREATE INDEX IF NOT EXISTS assistant_questions_created ON assistant_questions(created_at);\n"
   }
 ];

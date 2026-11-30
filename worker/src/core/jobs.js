@@ -7,6 +7,7 @@ import { clearOldLimits } from '../lib/limits.js';
 import { sweepTransferAccounts } from './transfers.js';
 import { sendQueued } from './announcements.js';
 import { sweepDebtPayments } from './debts.js';
+import { clearOldQuestions } from '../assistant/assistant.js';
 
 // Runs on the Cloudflare cron trigger (every 5 minutes) and from the admin "Run timers now" button.
 export async function runJobs(ctx) {
@@ -123,6 +124,7 @@ export async function runJobs(ctx) {
   }
 
   await clearOldLimits(ctx);
+  await clearOldQuestions(ctx);
   const dayAgo = iso(new Date(ctx.now().getTime() - 86_400_000));
   await ctx.env.DB.batch([
     ctx.env.DB.prepare('DELETE FROM sessions WHERE expires_at < ?').bind(now),

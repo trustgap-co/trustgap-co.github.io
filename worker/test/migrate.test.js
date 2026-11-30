@@ -6,7 +6,7 @@ import { D1Shim } from './d1-shim.js';
 import { MIGRATIONS } from '../src/schema.js';
 import { ensureSchema, splitStatements } from '../src/lib/migrate.js';
 
-const TABLES = ['announcements', 'check_stats', 'checkouts', 'crm_activity', 'crm_tags', 'deal_photos', 'deal_templates', 'deals', 'debt_payments', 'dispute_photos', 'dispute_statements', 'disputes', 'escrow_buyers', 'escrowpay_events', 'free_deals', 'ledger', 'meta', 'mock_transactions', 'newsletter_subscribers', 'notifications', 'order_events', 'orders', 'otps', 'outbox', 'rate_limits', 'referrals', 'returns', 'seller_actions', 'sellers', 'sessions', 'staff', 'task_notes', 'tasks', 'template_photos', 'transfer_accounts'];
+const TABLES = ['announcements', 'assistant_questions', 'check_stats', 'checkouts', 'crm_activity', 'crm_tags', 'deal_photos', 'deal_templates', 'deals', 'debt_payments', 'dispute_photos', 'dispute_statements', 'disputes', 'escrow_buyers', 'escrowpay_events', 'free_deals', 'ledger', 'meta', 'mock_transactions', 'newsletter_subscribers', 'notifications', 'order_events', 'orders', 'otps', 'outbox', 'rate_limits', 'referrals', 'returns', 'seller_actions', 'sellers', 'sessions', 'staff', 'task_notes', 'tasks', 'template_photos', 'transfer_accounts'];
 const tables = async (db) =>
   (await db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE '\\_%' ESCAPE '\\' ORDER BY name").all()).results.map((r) => r.name);
 

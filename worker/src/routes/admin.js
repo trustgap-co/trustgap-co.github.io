@@ -1,5 +1,6 @@
 import { lockedBuyers, resetBuyerChecks } from '../core/buyers.js';
 import { clearTestData, testDataCounts } from '../core/testdata.js';
+import { recentQuestions } from '../assistant/assistant.js';
 import { crmDashboard, sellerPipeline, listContacts, contactDetail, addNote, setTags, addFollowUp, completeFollowUp, emailContact, previewGroupEmail, sendGroupEmail } from '../core/crm.js';
 import { topReferrers } from '../core/referrals.js';
 import { deliveryEstimate } from '../lib/eta.js';
@@ -413,6 +414,8 @@ export function adminRoutes(r) {
     return emailContact(ctx, body.key, body, who);
   }, crm));
   // Buyers who used up today's identity checks (core/buyers.js), and resetting a phone number.
+  // What people ask the assistant (masked), newest first.
+  r.get('/api/admin/assistant', admin(async ({ ctx }) => ({ enabled: ctx.config.assistant.enabled, model: ctx.config.assistant.model, questions: await recentQuestions(ctx) }), crm));
   r.get('/api/admin/buyer-checks', admin(async ({ ctx }) => ({ buyers: await lockedBuyers(ctx) }), crm));
   r.post('/api/admin/buyer-checks/reset', admin(({ ctx, body }) => resetBuyerChecks(ctx, body.phone), crm));
   r.post('/api/admin/crm/group-email/preview', admin(({ ctx, body }) => previewGroupEmail(ctx, body)));

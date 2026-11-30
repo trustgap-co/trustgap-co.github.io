@@ -14,6 +14,7 @@ const RULES = [
   { name: 'pin', method: 'POST', path: /^\/api\/rider\/[^/]+\/(pin|return-pin)$/, max: 30, seconds: 900 },
   { name: 'check-met', method: 'POST', path: /^\/api\/check\/met$/, max: 20, seconds: 3600 },
   { name: 'leads', method: 'POST', path: /^\/api\/leads$/, max: 6, seconds: 3600 },
+  { name: 'assistant', method: 'POST', path: /^\/api\/assistant$/, max: 20, seconds: 3600 },
   { name: 'any-post', method: 'POST', path: /./, max: 300, seconds: 600 },
 ];
 

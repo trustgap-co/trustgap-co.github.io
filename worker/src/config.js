@@ -67,6 +67,12 @@ export function loadConfig(env) {
     maxIdentityAttempts: 3,
     // Largest deal a seller can create themselves; above it they contact support, and the admin can
     // raise the limit for that seller (Admin → Sellers).
+    // The assistant (chat bubble): on once ANTHROPIC_API_KEY is set (ASSISTANT = off switches it off).
+    assistant: {
+      enabled: Boolean(String(env.ANTHROPIC_API_KEY || '').trim()) && String(env.ASSISTANT || '').trim().toLowerCase() !== 'off',
+      model: String(env.ASSISTANT_MODEL || 'claude-haiku-5-5').trim(),
+      dailyLimit: Math.max(1, num(env.ASSISTANT_DAILY_LIMIT, 1500)),
+    },
     maxDealKobo: num(env.MAX_DEAL_NAIRA, 1000000) * 100,
     // The item price must be at least this many times the delivery fee, so a buyer who refuses a
     // correct item has paid enough to cover both delivery trips. 0 turns the rule off.
