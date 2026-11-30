@@ -41,8 +41,8 @@ capitals), database `trustgap` → **Deploy/Save**.
 | `APP_SECRET` | **Secret** | a long random string (50+ characters). **Save a copy in a password manager** |
 | `ADMIN_PASSWORD` | **Secret** | a long password only you know (for `/admin/`) |
 | `TEST_MODE` | Text | `true` (until you go live) |
-| `SITE_URL` | Text | `https://trustgap-co.github.io` |
-| `ALLOWED_ORIGINS` | Text | `https://trustgap-co.github.io` |
+| `SITE_URL` | Text | `https://trustgap.co` |
+| `ALLOWED_ORIGINS` | Text | `https://trustgap.co` |
 | `API_URL` | Text | your Worker's address, e.g. `https://trustgap-api.<you>.workers.dev` (shown on the Worker's page) |
 | `PAYMENT_PROVIDER` | Text | `mock` (→ `escrowpay` later, step 6) |
 | `IDENTITY_PROVIDER` | Text | `mock` (ignored with `escrowpay`, which verifies people itself; `monnify` only with Flutterwave, step 5) |
@@ -89,13 +89,30 @@ dashboard with the ones in `wrangler.toml` (secrets are kept).
 > add `NAME` under **Settings → Variables and Secrets** with type **Secret**. Wherever it says to set
 > something in `wrangler.toml` and deploy, add or change that **Text** variable there instead.
 
+## 2a. Website on Cloudflare Pages (recommended)
+
+1. Build the upload: `python3 tools/cloudflare_pages.py https://trustgap.pages.dev` (or your domain,
+   e.g. `https://www.your-domain.ng`). It copies `docs/` to `dist/cloudflare-pages/` with every
+   `trustgap.co` address changed to the new one, and adds security headers (`_headers`).
+2. Cloudflare dashboard → **Workers & Pages → Create → Pages → Upload assets**. Project name `trustgap`
+   (the address becomes `https://trustgap.pages.dev`; if Cloudflare gives a different one, build again
+   with that address). Upload the **contents** of `dist/cloudflare-pages/` (or the zip) → **Deploy**.
+3. In the Worker's settings: `SITE_URL` = the new address; `ALLOWED_ORIGINS` = the new address (add
+   `,https://trustgap.co` too while the old site is still up). Without this, the website
+   can't talk to the Worker.
+4. Your domain: Pages project → **Custom domains → Set up a domain**. Then build again with the domain,
+   upload, and update `SITE_URL` / `ALLOWED_ORIGINS`.
+5. Old links: `dist/github-redirects/` forwards every old `trustgap.co` page (with its
+   `?source=` tracking) to the same page on the new address. Upload it to the GitHub repository in
+   place of `docs/` once the account is available.
+
 ## 2. Website on GitHub Pages
 
 In the GitHub repo: **Settings → Pages → Build and deployment → Deploy from a branch → `main` / `/docs`**.
-The site appears at `https://trustgap-co.github.io/`.
+The site appears at `https://trustgap.co/`.
 
-`worker/wrangler.toml` already has `SITE_URL = https://trustgap-co.github.io` and
-`ALLOWED_ORIGINS = https://trustgap-co.github.io`. If you later buy a domain, change both (and
+`worker/wrangler.toml` already has `SITE_URL = https://trustgap.co` and
+`ALLOWED_ORIGINS = https://trustgap.co`. If you later buy a domain, change both (and
 `API_URL`) and redeploy.
 
 ## 3. SMS straight to KudiSMS (recommended)
@@ -297,8 +314,30 @@ count. A seller who runs out can be verified by hand: **Admin → Sellers → Ma
 
 How it works: each order is one EscrowPay transaction (the buyer pays, the seller receives). The buyer
 pays by **bank transfer** into an account created for that deal at EscrowPay's partner bank, **Rubies
-Microfinance Bank**; the money stays there until TrustGap instructs a **release** to the seller (when the
-buyer accepts, or the inspection window ends) or a **refund**. There is no card payment.
+Microfinance Bank** (each account number lasts 30 minutes); the money stays there until TrustGap
+instructs a **release** (when the buyer accepts, or the inspection window ends) or a **refund**. There is
+no card payment.
+
+- **Paying the seller is two steps.** A release only moves the money into **TrustGap's EscrowPay wallet**
+  (TrustGap's share stays there as commission). TrustGap then makes a **payout** from the wallet to the
+  seller's verified bank account, for exactly the seller's amount (less anything they owe, which stays in
+  the wallet). The ledger shows the seller as paid only when EscrowPay confirms the payout completed; a
+  failed payout is tried again without releasing twice. EscrowPay never pays anyone by itself
+  (transactions are created with "retain in wallet"), so nobody is paid twice.
+- **Refunds** go back from the held money to the buyer's original transfer. Each costs EscrowPay's payout
+  fee (₦40, or ₦70 above ₦50,000) **from the wallet**, so keep a small float there (a few thousand naira)
+  or refunds fail until it's topped up. While EscrowPay can't yet refund live transfers ("provider
+  unavailable"), TrustGap releases the amount and pays it from the wallet to the buyer's refund account.
+- **Sellers who owe** (from a dispute) can pay from their dashboard: TrustGap gives them an account number
+  for that payment only (a transaction of their own, whose whole amount goes to TrustGap's wallet). They
+  pay what they owe plus EscrowPay's fee on money in, so TrustGap receives exactly the debt. Otherwise
+  it's kept from their next payout.
+- **Unpaid orders**: 3 hours after an order times out (late transfers are still matched until then), its
+  EscrowPay transaction is cancelled. If the buyer comes back, a new one is made.
+- **Limits**: EscrowPay holds up to ₦10,000,000 per transaction, so items are priced at most ₦9,000,000
+  with EscrowPay, whatever `MAX_DEAL_NAIRA` says.
+- **Identity checks** cost ₦80 each (NIN or BVN) from the wallet with a live key (free in the sandbox).
+  Each one is a cost in the ledger (`ID_CHECK_FEE_NAIRA` if EscrowPay's price changes).
 
 - **Buyers** verify once, at checkout step 2: NIN or BVN with date of birth and a consent tick. It's
   remembered by phone number, so returning buyers leave it empty. 3 tries a day per phone. The NIN/BVN
@@ -322,9 +361,9 @@ buyer accepts, or the inspection window ends) or a **refund**. There is no card 
 **Set up**
 1. In the EscrowPay dashboard: **Fees → fee payer = business** (so the buyer pays exactly TrustGap's
    total; TrustGap's processing line already covers EscrowPay's fee). TrustGap refuses to show an account
-   number if EscrowPay would add its fee on top. Ask EscrowPay to **switch on automatic payouts**, so
-   released money goes straight to the seller's bank (otherwise it waits in your EscrowPay wallet).
-2. In Cloudflare: Secret `ESCROWPAY_API_KEY` (`ep_test_sk_…` for the sandbox, `ep_live_sk_…` for live) and
+   number if EscrowPay would add its fee on top. Automatic payouts don't need to be on: TrustGap pays
+   sellers from the wallet itself. Keep a small float in the wallet for refund fees.
+2. In Cloudflare: Secret `ESCROWPAY_API_KEY` (`sk_test_…` for the sandbox, `sk_live_…` for live; the **secret** key, not the publishable `pk_…` one) and
    Secret `ESCROWPAY_WEBHOOK_SECRET` (EscrowPay → Webhooks). Text `PAYMENT_PROVIDER = escrowpay`.
 3. **Delete** `PROCESSING_PERCENT`, `PROCESSING_CAP_NAIRA`, `PAYOUT_FEE_NAIRA` and `SETTLEMENT_HOURS` if you
    set them for Flutterwave: the EscrowPay defaults are 1.5%, no cap, ₦220 per order and no settlement wait.
@@ -332,10 +371,13 @@ buyer accepts, or the inspection window ends) or a **refund**. There is no card 
 4. In EscrowPay, set the webhook URL to `https://<your worker>/webhooks/escrowpay`.
 5. Live: a live key does nothing until `ALLOW_LIVE_PAYMENTS = true`.
 
-Optional: `ESCROWPAY_COMMISSION = off` (no commission; TrustGap's share then stays held after the
-seller's release), `ESCROWPAY_PAYOUT` (`automatic` by default; falls back to the account default when
-EscrowPay has automatic payouts switched off), `ESCROWPAY_BANK_NAME` (the bank name shown with the
-account number; default "Rubies MFB").
+Optional: `ESCROWPAY_COMMISSION = off` (no commission set on transactions; everything still reaches the
+wallet on release and the seller is paid their amount), `ESCROWPAY_BANK_NAME` (the bank name shown with
+the account number; default "Rubies MFB"), `ID_CHECK_FEE_NAIRA` (default 80).
+
+**Going live (EscrowPay's business verification):** business details and description, incorporation
+documents, a CAC status report, MEMART (optional), proof of address, the representative's details and at
+least one director. EscrowPay reviews it by hand.
 
 **Sandbox test data** (EscrowPay → sandbox identity fixtures): NIN `12345678902`, `…04`, `…06`, `…08` or
 BVN `22222222222`, `…24`, `…26`, all born **1990-01-15**; a seller's payout account must end in the same
@@ -412,7 +454,10 @@ paid. The page checks every 10 seconds, and "I've sent the money" asks Flutterwa
 - **Test it** with your Flutterwave test key first: create one order, pay by transfer, and look at the
   name your bank app shows for the account number. `TRANSFER_ACCOUNT_NAME` (default `TrustGap`) is sent as
   the account's name ("narration"); Flutterwave may add its own text to it.
-- `TRANSFER_ACCOUNT_MINUTES` (default 60, between 15 and 1440): how long each number is valid. After that
+- `DELIVERY_OVERDUE_DAYS` (default 7): days after dispatch before a delivery nobody confirmed goes to the
+  team as a "not received" dispute (the money stays held).
+- `EMAIL_REPLY_TO`: set it to `support@trustgap.co` so replies to TrustGap emails reach support.
+- `TRANSFER_ACCOUNT_MINUTES` (default 60, between 15 and 1440; with EscrowPay 30 at most, its own limit): how long each number is valid. After that
   the page offers a new number. Every number keeps its own reference, so money sent to an older number
   (a little late) still pays the order; the timers keep checking expired numbers for 3 more hours.
 - **Wrong amount, or paid twice:** a transfer must be the exact amount. Anything else never moves the
@@ -556,7 +601,7 @@ stored in your D1 database (the Worker creates the `deal_photos` table itself on
 Full list of events and reports: **[TRACKING.md](TRACKING.md)**.
 
 1. **GA4:** analytics.google.com → **Admin → Create → Property** → add a **Web** data stream for
-   `https://trustgap-co.github.io`. Copy the **Measurement ID** (`G-…`).
+   `https://trustgap.co`. Copy the **Measurement ID** (`G-…`).
 2. **Meta Pixel:** business.facebook.com → **Events Manager → Connect data → Web → Meta Pixel**. Copy
    the **Pixel ID** (a long number). In the pixel's settings, turn off **Automatic advanced matching**.
 3. Put both in `docs/assets/js/site-info.js`:
@@ -571,7 +616,7 @@ Full list of events and reports: **[TRACKING.md](TRACKING.md)**.
 
    Upload the file. While the placeholders (`G-XXXXXXXXXX`, `000000000000000`) are there, nothing
    loads.
-4. **Check it:** open `https://trustgap-co.github.io/?debug_tracking=1` and click around. Events appear in the browser console and in **GA4 → Admin → DebugView** within seconds;
+4. **Check it:** open `https://trustgap.co/?debug_tracking=1` and click around. Events appear in the browser console and in **GA4 → Admin → DebugView** within seconds;
    use Meta's **Test events** tab or the Meta Pixel Helper extension for the pixel.
    `?debug_tracking=0` turns debugging off again.
 5. **In GA4, once:** mark `early_access_signup`, `survey_complete`, `sign_up`, `deal_link_created`,
@@ -654,7 +699,7 @@ What's sent, and what isn't:
   - **Organic mode** (everything else, or `?mode=organic`): as before, contact is optional at the end,
     with "Yes, send me my code" chosen by default and "No, submit anonymously" one tap away.
   - **Build every ad link like this** (one `utm_content` per ad, so you can compare ads):
-    `https://trustgap-co.github.io/survey.html?utm_source=facebook&utm_medium=paid_social&utm_campaign=launch_nov&utm_content=video_scam_story`
+    `https://trustgap.co/survey.html?utm_source=facebook&utm_medium=paid_social&utm_campaign=launch_nov&utm_content=video_scam_story`
     Use `utm_source=instagram` / `tiktok` / `google` as needed. In Meta Ads Manager you can put the part
     after `?` in **URL parameters** instead.
   - Every row records `mode` (ad or organic), `source`, `medium`, `campaign`, `ad` (utm_content), `term`,
@@ -750,7 +795,7 @@ root. It refreshes the tags, structured data and sitemap (safe to run any number
 
 Do once, after the site is live on GitHub:
 1. **Google Search Console** (search.google.com/search-console): add a *URL prefix* property for
-   `https://trustgap-co.github.io/`, verify it (download the HTML verification file into `docs/` and
+   `https://trustgap.co/`, verify it (download the HTML verification file into `docs/` and
    upload it), then **Sitemaps → add `sitemap.xml`**.
 2. **Bing Webmaster Tools** (bing.com/webmasters): sign in and **import from Google Search Console**.
    This matters for AI: ChatGPT's web search relies largely on Bing's index.

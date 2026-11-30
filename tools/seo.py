@@ -24,7 +24,7 @@ from datetime import date
 from pathlib import Path
 
 DOCS = Path(__file__).resolve().parent.parent / 'docs'
-BASE = 'https://trustgap-co.github.io/'
+BASE = 'https://trustgap.co/'
 TODAY = date.today().isoformat()
 OG_IMAGE = BASE + 'assets/images/og-image.png?v=2'  # bump when the image changes: WhatsApp caches by address
 ORG_ID, SITE_ID = BASE + '#org', BASE + '#website'
@@ -48,14 +48,21 @@ PAGES = {
     'survey.html': (None, 'Survey', '0.6'),
     'early-access.html': (None, 'Early access', '0.7'),
     'legal/index.html': (None, 'Policies', '0.5'),
+    'learn/index.html': (None, 'Blog', '0.8'),
 }
+for f in sorted((DOCS / 'learn').glob('*.html')):
+    rel = f'learn/{f.name}'
+    if rel not in PAGES:
+        PAGES[rel] = (None, None, '0.7')
+# Pages with their own hand-written head (not rewritten here), still listed in sitemap.xml.
+EXTRA_SITEMAP = [('blackfriday-2026.html', '0.6')]
 for f in sorted((DOCS / 'legal').glob('*.html')):
     rel = f'legal/{f.name}'
     if rel not in PAGES:
         PAGES[rel] = (None, None, '0.4')
 
 LINKS = [('index.html', 'Home'), ('how.html', 'How TrustGap works'), ('buyers.html', 'For buyers'),
-         ('sellers.html', 'For sellers'), ('fees.html', 'Fees'), ('check.html', 'Is this deal safe?'), ('quiz.html', 'Spot the Scam'), ('faq.html', 'FAQ'), ('about.html', 'About TrustGap'), ('contact.html', 'Contact us'),
+         ('sellers.html', 'For sellers'), ('fees.html', 'Fees'), ('check.html', 'Is this deal safe?'), ('quiz.html', 'Spot the Scam'), ('learn/index.html', 'Blog'), ('faq.html', 'FAQ'), ('about.html', 'About TrustGap'), ('contact.html', 'Contact us'),
          ('early-access.html', 'Get early access'), ('survey.html', 'Survey'), ('legal/index.html', 'Policies'),
          ('legal/terms.html', 'Terms of Service'), ('legal/privacy.html', 'Privacy Policy'),
          ('legal/disputes.html', 'Returns, refunds and disputes')]
@@ -134,12 +141,22 @@ def head_block(rel, page, title, desc):
     crumbs = [{'@type': 'ListItem', 'position': 1, 'name': 'Home', 'item': BASE}]
     if rel.startswith('legal/') and rel != 'legal/index.html':
         crumbs.append({'@type': 'ListItem', 'position': 2, 'name': 'Policies', 'item': BASE + 'legal/index.html'})
+    if rel.startswith('learn/') and rel != 'learn/index.html':
+        crumbs.append({'@type': 'ListItem', 'position': 2, 'name': 'Blog', 'item': BASE + 'learn/index.html'})
+    # A blog post: its own picture in link previews, and marked up as an article.
+    pic = re.search(r'<figure class="post-figure"><img src="\.\./([^"]+)"', page)
+    image = BASE + pic.group(1) if pic else OG_IMAGE
+    published = re.search(r'<time datetime="([\d-]+)"', page)
     if rel != 'index.html':
         crumbs.append({'@type': 'ListItem', 'position': len(crumbs) + 1, 'name': PAGES[rel][1] or title.split(' · ')[0], 'item': url})
     page_type = {'faq.html': 'FAQPage', 'about.html': 'AboutPage'}.get(rel, 'WebPage')
     webpage = {'@type': page_type, '@id': url + '#webpage', 'url': url, 'name': title, 'description': desc,
                'isPartOf': {'@id': SITE_ID}, 'about': {'@id': ORG_ID}, 'inLanguage': 'en-NG', 'dateModified': TODAY,
-               'primaryImageOfPage': OG_IMAGE, 'breadcrumb': {'@type': 'BreadcrumbList', 'itemListElement': crumbs}}
+               'primaryImageOfPage': image, 'breadcrumb': {'@type': 'BreadcrumbList', 'itemListElement': crumbs}}
+    if pic:
+        graph_article = {'@type': 'BlogPosting', '@id': url + '#article', 'headline': title.split(' · ')[0], 'description': desc,
+                         'image': image, 'datePublished': published.group(1) if published else TODAY, 'dateModified': TODAY,
+                         'author': {'@id': ORG_ID}, 'publisher': {'@id': ORG_ID}, 'mainEntityOfPage': {'@id': url + '#webpage'}, 'inLanguage': 'en-NG'}
     graph = [ORG, WEBSITE] if rel == 'index.html' else [{'@type': 'Organization', '@id': ORG_ID, 'name': 'TrustGap', 'url': BASE}]
     if rel == 'index.html':
         graph.append(SERVICE)
@@ -152,24 +169,25 @@ def head_block(rel, page, title, desc):
         graph[0] = ORG | {'employee': [{'@id': p['@id']} for p in people]}
         graph += people
     graph.append(webpage)
+    if pic:
+        graph.append(graph_article)
     e = lambda s: html.escape(s, quote=True)
     return '\n'.join([
         '  <!-- seo:start (written by tools/seo.py) -->',
         f'  <link rel="canonical" href="{url}">',
         '  <meta property="og:site_name" content="TrustGap">',
-        '  <meta property="og:type" content="website">',
+        f'  <meta property="og:type" content="{"article" if pic else "website"}">',
         '  <meta property="og:locale" content="en_NG">',
         f'  <meta property="og:url" content="{url}">',
         f'  <meta property="og:title" content="{e(title)}">',
         f'  <meta property="og:description" content="{e(desc)}">',
-        f'  <meta property="og:image" content="{OG_IMAGE}">',
-        '  <meta property="og:image:width" content="1200">',
-        '  <meta property="og:image:height" content="630">',
-        '  <meta property="og:image:alt" content="TrustGap: buy from social sellers without the trust wahala.">',
+        f'  <meta property="og:image" content="{image}">',
+        *([] if pic else ['  <meta property="og:image:width" content="1200">', '  <meta property="og:image:height" content="630">']),
+        f'  <meta property="og:image:alt" content="{e(title.split(" · ")[0]) if pic else "TrustGap: buy from social sellers without the trust wahala."}">',
         '  <meta name="twitter:card" content="summary_large_image">',
         f'  <meta name="twitter:title" content="{e(title)}">',
         f'  <meta name="twitter:description" content="{e(desc)}">',
-        f'  <meta name="twitter:image" content="{OG_IMAGE}">',
+        f'  <meta name="twitter:image" content="{image}">',
         '  <script type="application/ld+json">',
         json.dumps({'@context': 'https://schema.org', '@graph': graph}, ensure_ascii=False, indent=1).replace('</', '<\\/'),
         '  </script>',
@@ -244,6 +262,6 @@ for path in sorted(DOCS.rglob('*.html')):
     private += 1
 
 urls = ''.join(f'  <url><loc>{BASE if rel == "index.html" else BASE + rel}</loc><lastmod>{TODAY}</lastmod><priority>{p}</priority></url>\n'
-               for rel, (_, _, p) in PAGES.items())
+               for rel, (_, _, p) in [*PAGES.items(), *((r, (None, None, p)) for r, p in EXTRA_SITEMAP)])
 (DOCS / 'sitemap.xml').write_text(f'<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n{urls}</urlset>\n', encoding='utf-8')
 print(f'updated {len(PAGES)} pages, link previews on {private} private pages, and sitemap.xml')

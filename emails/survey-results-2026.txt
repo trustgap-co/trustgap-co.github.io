@@ -1,0 +1,52 @@
+Subject: What 409 people told us about trust in online shopping
+Preview: Thank you for helping us understand what buyers and sellers need before a transaction feels safe.
+
+Hi,
+
+Thank you for taking part in the TrustGap survey and for sharing your experience of buying and selling online.
+
+We received 409 valid responses, including buyers, sellers and people who are curious about a safer way to complete online transactions. Your answers gave us a clearer picture of where trust breaks down.
+
+Among the people who answered the relevant questions:
+
+- 117 respondents said they had paid and received nothing.
+- 65 said they had received a fake, damaged, incomplete or different item.
+- The most common problem after a bad transaction was that the seller stopped responding.
+- The biggest hesitation was that the item might not match the pictures.
+- 70.3% of respondents who answered the payment question selected bank transfer, showing how important it is to make familiar payment methods safer and more accountable.
+- The protection people wanted most was payment held until delivery steps are completed, followed by seller identity checks.
+- 89.7% of respondents who selected a standard likelihood rating said they were likely or very likely to use TrustGap.
+
+The message was clear: people do not only want a place where money can be held. They want visibility across the whole transaction.
+
+That is why TrustGap is being built as more than a place to hold payment. The aim is to connect:
+
+- Protected payment
+- Seller verification
+- Courier coordination
+- Delivery tracking
+- Delivery evidence
+- Handover confirmation or PIN
+- Buyer inspection
+- Dispute handling
+- Return coordination
+- Release or refund
+
+In a TrustGap transaction, the payment is only one part of the journey. Buyers and sellers should be able to understand what was agreed, see what is happening with delivery, confirm the handover, and follow a clear process if the item is wrong, missing or not delivered.
+
+We are still building and validating the product, so we are not treating survey interest as a promise of adoption or as proof that every transaction problem has been solved. Your feedback will help us test the process carefully with real buyers and sellers.
+
+About early access: people who joined the early-access list may stand a chance to start using TrustGap free before public access. However, early access, eligibility, timing and free use are not confirmed yet. Any programme details will be communicated only after they have been finalised.
+
+Read the full report: https://trustgap.co/learn/trust-gap-survey-2026.html
+
+If you would like to stay involved, please keep an eye on future updates and continue telling us what would make you feel safer when buying or selling online.
+
+Join or update your early-access interest: https://trustgap.co/early-access.html
+
+Thank you again for helping us build TrustGap around a real problem.
+
+Best regards,
+The TrustGap Team
+
+TrustGap is subject to the availability of its operating, payment and delivery partners. Survey findings reflect respondents’ reported experiences and preferences; they are not a guarantee of future product features, access or outcomes.

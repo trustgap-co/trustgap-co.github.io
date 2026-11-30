@@ -18,7 +18,7 @@ While the placeholders are there, nothing loads. You can add one ID without the 
 
 ## 2. Check it works
 
-Open any page with `?debug_tracking=1` at the end of the address (e.g. `https://trustgap-co.github.io/?debug_tracking=1`).
+Open any page with `?debug_tracking=1` at the end of the address (e.g. `https://trustgap.co/?debug_tracking=1`).
 Every event is printed in the browser console, and appears live in **GA4 → Admin → DebugView**.
 Turn it off with `?debug_tracking=0`. For Meta, use the **Meta Pixel Helper** Chrome extension or
 **Events Manager → Test events**.

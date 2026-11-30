@@ -5,7 +5,7 @@ Payment protection for Nigerian social-commerce deals (WhatsApp, Instagram, X).
 and pays; the payment is secured under the deal rules; the courier delivers and the buyer's PIN
 confirms it; the seller is paid after a short inspection window.
 
-Live site: https://trustgap-co.github.io/
+Live site: https://trustgap.co/
 
 > **Status: pilot build, test mode.** Payments, identity checks and delivery are simulated until
 > each partner is connected. Payments are built for **EscrowPay** (tested end to end on its sandbox on
