@@ -1,0 +1,51 @@
+name = "trustgap-api"
+main = "src/index.js"
+compatibility_date = "2025-09-01"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "trustgap"
+database_id = "ebea18ed-ac3c-42de-88b8-8d2c75e223e4"
+migrations_dir = "migrations"
+
+[triggers]
+crons = ["*/5 * * * *"]
+
+# Non-secret settings. Secrets (APP_SECRET, ADMIN_PASSWORD, FLW_SECRET_KEY, ...) are set with
+# `npx wrangler secret put NAME` — never put them in this file. See ../SETUP.md.
+[vars]
+TEST_MODE = "true"
+SITE_URL = "https://trustgap.co"
+API_URL = "https://trustgap-api.trustgap-co.workers.dev"
+ALLOWED_ORIGINS = "https://trustgap.co,https://www.trustgap.co,https://trustgap.pages.dev,https://trustgap-co.github.io"
+PAYMENT_PROVIDER = "mock"         # "escrowpay" once ESCROWPAY_API_KEY is set (or "flutterwave")
+IDENTITY_PROVIDER = "mock"        # "monnify" once MONNIFY_API_KEY / MONNIFY_SECRET_KEY are set (ignored with escrowpay)
+LOGISTICS_PROVIDER = "manual"      # "fez" once FEZ_USER_ID / FEZ_PASSWORD are set
+FEZ_API_BASE = "https://apisandbox.fezdelivery.co/v1"
+REQUIRE_SELLER_ID = "true"
+FEE_PERCENT = "1.5"               # TrustGap fee on the price up to FEE_TIER_NAIRA
+FEE_TIER_NAIRA = "200000"
+FEE_PERCENT_ABOVE = "1"           # on the part of the price above FEE_TIER_NAIRA
+FEE_MIN_NAIRA = "100"
+MIN_PRICE_DELIVERY_MULTIPLE = "2"  # item price must be at least this × delivery fee (0 = off)
+FEE_CAP_NAIRA = "15000"           # TrustGap fee never more than this per deal (0 = no cap)
+# Payment processing and settlement: leave these four out to use the payment provider's own
+# defaults (Flutterwave 2% capped at ₦2,000 + ₦57.79, next-day settlement; EscrowPay 1.5%, no cap,
+# + ₦220, no settlement wait). Set one only to override it.
+# PROCESSING_CAP_NAIRA = "2000"
+# PROCESSING_PERCENT = "2"
+# PAYOUT_FEE_NAIRA = "57.79"
+# SETTLEMENT_HOURS = "24"
+MAX_DEAL_NAIRA = "1000000"        # above this, sellers contact support (admin can raise it per seller)
+DELIVERY_MARGIN_PERCENT = "15"    # TrustGap delivery = courier cost + this (Fez only)
+DELIVERY_MARGIN_CAP_NAIRA = "2000"
+DISPUTE_FEE_NAIRA = "15000"        # paid by whoever is at fault; 0 = off
+DISPUTE_FEE_PERCENT = "4"         # of the item price, between the minimum and DISPUTE_FEE_NAIRA
+DISPUTE_FEE_MIN_NAIRA = "1000"
+# SMS straight to KudiSMS: add the secret KUDISMS_API_KEY in Cloudflare (never here).
+KUDISMS_SENDER_ID = "TrustGap"        # your approved sender ID
+KUDISMS_ROUTE = "corporate"          # corporate (reaches DND) or bulk (promotional, gateway 2)
+INSPECTION_HOURS = "24"
+PROMO_CODE = "EARLYGAP"           # early-access code: no TrustGap fee on one deal ("" switches it off)
+PROMO_ENDS = "2027-01-31"         # last day the code works (Lagos time)
+PROMO_MAX_USES = "1000"           # total deals/orders it can be used on
