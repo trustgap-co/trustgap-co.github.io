@@ -1,7 +1,7 @@
 import { test, describe, beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHmac } from 'node:crypto';
-import { boot, onboardSeller, createDeal, buyerCheckout, completePayment, DEAL, BUYER, PHOTO, adminLogin } from './helpers.js';
+import { boot, onboardSeller, createDeal, buyerCheckout, completePayment, DEAL, BUYER, PHOTO, adminLogin, MARGIN } from './helpers.js';
 import { normaliseState } from '../src/lib/states.js';
 import { mapFezStatus, parseFezExpiry } from '../src/providers/logistics/fez.js';
 
@@ -41,7 +41,7 @@ describe('states instead of fixed areas', () => {
     const kano = (await t.post('/api/seller/quote', { ...DEAL, delivery_state: 'Kano' }, seller)).data;
     assert.equal(lagos.price.deliveryFee, 322_500);
     assert.equal(kano.price.deliveryFee, 645_000);
-    assert.equal(lagos.price.buyerTotal, 4_995_700);
+    assert.equal(lagos.price.buyerTotal, 5_002_500);
     const deal = await createDeal(t, seller, DEAL);
     assert.deepEqual(deal.price, lagos.price, 'the link charges exactly what the preview showed');
     assert.equal((await t.post('/api/seller/quote', DEAL)).status, 401, 'sellers only');
@@ -52,7 +52,7 @@ describe('states instead of fixed areas', () => {
     const deal = await createDeal(t, await onboardSeller(t));
     const view = (await t.get(`/api/deals/${deal.token}`)).data.deal;
     assert.deepEqual(view.delivery, { address: DEAL.delivery_address, landmark: DEAL.delivery_landmark, state: 'Lagos' });
-    assert.equal(view.price.total, 4_995_700);
+    assert.equal(view.price.total, 5_002_500);
     assert.doesNotMatch(JSON.stringify(view), /Allen Avenue/, 'never the pickup address');
 
     const { checkout_id } = (await t.post(`/api/deals/${deal.token}/accept`, { penalty_acknowledged: true, terms_accepted: true })).data;
@@ -63,7 +63,7 @@ describe('states instead of fixed areas', () => {
     const order = await t.one('SELECT * FROM orders');
     assert.equal(order.delivery_address, DEAL.delivery_address);
     assert.equal(order.delivery_state, 'Lagos');
-    assert.equal(order.amount, 4_995_700);
+    assert.equal(order.amount, 5_002_500);
   });
 
   test('delivery paid by the seller or split 50/50', async () => {
@@ -82,7 +82,7 @@ describe('states instead of fixed areas', () => {
 
 describe('Fez', () => {
   // No FEZ_SECRET_KEY: the secret key comes from the login reply, as in Fez's docs.
-  const FEZ = { LOGISTICS_PROVIDER: 'fez', FEZ_USER_ID: 'G-123', FEZ_PASSWORD: 'pw', FEZ_API_BASE: 'https://apisandbox.fez.test/v1' };
+  const FEZ = { ...MARGIN, LOGISTICS_PROVIDER: 'fez', FEZ_USER_ID: 'G-123', FEZ_PASSWORD: 'pw', FEZ_API_BASE: 'https://apisandbox.fez.test/v1' };
 
   let tokenSeq = 0; // tokens stay unique across tests (the Worker caches its Fez session)
 
@@ -174,9 +174,9 @@ describe('Fez', () => {
     assert.doesNotMatch(paidSms, /PIN is \d{4}/);
     const booked = await t.post(`/api/seller/orders/${order.id}/book`, { packing_note: 'Blue box, serial 42' }, seller);
     assert.equal(booked.status, 200, JSON.stringify(booked.data));
-    // The ledger keeps Fez's cost and TrustGap's margin apart (same state: Fez ₦2,688 + 15% → ₦3,092).
+    // The ledger keeps Fez's cost and TrustGap's margin apart (same state: Fez ₦2,688 + 15% = ₦403, raised to the ₦500 minimum → ₦3,188).
     const rows = await t.db("SELECT kind, amount FROM ledger WHERE kind IN ('delivery_cost', 'delivery_margin') ORDER BY kind");
-    assert.deepEqual(rows.map((r) => [r.kind, r.amount]), [['delivery_cost', 268_800], ['delivery_margin', 40_400]]);
+    assert.deepEqual(rows.map((r) => [r.kind, r.amount]), [['delivery_cost', 268_800], ['delivery_margin', 50_000]]);
     const create = fez.calls.find((c) => c.url.endsWith('/order') && c.method === 'POST').body;
     assert.equal(create.length, 1);
     assert.equal(create[0].uniqueID, order.ref);

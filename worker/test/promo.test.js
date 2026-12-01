@@ -21,23 +21,23 @@ async function buyWithCode(t, dealToken, code, buyer = BUYER) {
 }
 
 describe('early-access code (EARLYGAP)', () => {
-  test('seller: the link has no TrustGap fee, shown in the preview first', async () => {
+  test('seller: the link’s TrustGap fee is halved, shown in the preview first', async () => {
     const t = boot();
     const seller = await onboardSeller(t);
     const normal = (await t.post('/api/seller/quote', DEAL, seller)).data;
     const preview = (await t.post('/api/seller/quote', { ...DEAL, promo_code: ' earlygap ' }, seller)).data;
     assert.equal(preview.promo.code, 'EARLYGAP');
-    assert.equal(preview.promo.saving, 67_500, '1.5% of ₦45,000');
-    assert.equal(preview.price.platformFee, 0);
+    assert.equal(preview.promo.saving, 90_000, 'half of 4% of ₦45,000');
+    assert.equal(preview.price.platformFee, 90_000);
     assert.ok(preview.price.buyerTotal < normal.price.buyerTotal);
     const deal = await createDeal(t, seller, { ...DEAL, promo_code: 'EarlyGap' });
-    assert.equal(deal.price.platformFee, 0);
+    assert.equal(deal.price.platformFee, 90_000);
     assert.equal(deal.promo_code, 'EARLYGAP');
     const view = (await t.get(`/api/deals/${deal.token}`)).data.deal;
     assert.equal(view.promo_applied, true);
-    assert.equal(view.price.platform_fee, 0);
+    assert.equal(view.price.platform_fee, 90_000);
     const r = await buyWithCode(t, deal.token);
-    assert.equal(r.track.order.price.platform_fee, 0);
+    assert.equal(r.track.order.price.platform_fee, 90_000);
     await assertBooksBalance(t);
   });
 
@@ -47,11 +47,11 @@ describe('early-access code (EARLYGAP)', () => {
     const first = await createDeal(t, seller, { ...DEAL, promo_code: 'EARLYGAP' });
     assert.match((await t.post('/api/seller/deals', { ...DEAL, promo_code: 'EARLYGAP' }, seller)).data.error, /already used/);
     const revised = await createDeal(t, seller, { ...DEAL, promo_code: 'EARLYGAP', item_price: '44,000', replaces: first.id });
-    assert.equal(revised.price.platformFee, 0, 'revising the same link keeps the code');
+    assert.equal(revised.price.platformFee, 88_000, 'revising the same link keeps the code');
     t.advanceHours(25);
     await t.scheduled(); // the link expires unpaid
     const again = await createDeal(t, seller, { ...DEAL, promo_code: 'EARLYGAP' });
-    assert.equal(again.price.platformFee, 0);
+    assert.equal(again.price.platformFee, 90_000);
   });
 
   test('wrong, expired and used-up codes are refused', async () => {
@@ -68,19 +68,19 @@ describe('early-access code (EARLYGAP)', () => {
     assert.match((await off.post('/api/seller/quote', { ...DEAL, promo_code: 'EARLYGAP' }, s2)).data.error, /isn’t valid/);
   });
 
-  test('buyer: removes their share of the fee, once per phone number', async () => {
+  test('buyer: takes 50% off their share of the fee, once per phone number', async () => {
     const t = boot();
     const seller = await onboardSeller(t);
     const deal = await createDeal(t, seller); // buyer pays the fees
     const r = await buyWithCode(t, deal.token, 'earlygap');
-    assert.equal(r.accept.promo.discount, 67_500);
-    assert.equal(r.accept.total, 4_995_700 - 67_500);
-    assert.equal(r.track.order.amount, 4_995_700 - 67_500);
-    assert.equal(r.track.order.price.platform_fee, 0);
-    assert.equal(r.track.order.price.promo_discount, 67_500);
+    assert.equal(r.accept.promo.discount, 90_000);
+    assert.equal(r.accept.total, 5_002_500 - 90_000);
+    assert.equal(r.track.order.amount, 5_002_500 - 90_000);
+    assert.equal(r.track.order.price.platform_fee, 90_000);
+    assert.equal(r.track.order.price.promo_discount, 90_000);
     const o = await t.one('SELECT * FROM orders');
     assert.equal(o.seller_payout, 4_500_000, 'the seller still gets exactly the same');
-    assert.equal(JSON.parse(o.terms_json).money.promo_discount, 67_500, 'the discount is part of the accepted terms');
+    assert.equal(JSON.parse(o.terms_json).money.promo_discount, 90_000, 'the discount is part of the accepted terms');
 
     const deal2 = await createDeal(t, seller);
     const again = await buyWithCode(t, deal2.token, 'EARLYGAP');
@@ -91,16 +91,16 @@ describe('early-access code (EARLYGAP)', () => {
     await assertBooksBalance(t);
   });
 
-  test('buyer: half the fee on a 50/50 deal; nothing to remove when the seller pays it or the link is already fee-free', async () => {
+  test('buyer: half the fee on a 50/50 deal; nothing more when the seller pays it or the link is already reduced', async () => {
     const t = boot();
     const seller = await onboardSeller(t);
     const split = await createDeal(t, seller, { ...DEAL, fee_payer: 'split' });
     const r = await buyWithCode(t, split.token, 'EARLYGAP');
-    assert.equal(r.accept.promo.discount, 33_800, 'the buyer’s half, rounded up to whole naira as on the link');
+    assert.equal(r.accept.promo.discount, 45_000, 'half of the buyer’s half');
     const sellerPays = await createDeal(t, seller, { ...DEAL, fee_payer: 'seller' });
     assert.match((await t.post(`/api/deals/${sellerPays.token}/accept`, { promo_code: 'EARLYGAP' })).data.error, /seller pays the TrustGap fee/);
     const freeLink = await createDeal(t, seller, { ...DEAL, promo_code: 'EARLYGAP' });
-    assert.match((await t.post(`/api/deals/${freeLink.token}/accept`, { promo_code: 'EARLYGAP' })).data.error, /already has no TrustGap fee/);
+    assert.match((await t.post(`/api/deals/${freeLink.token}/accept`, { promo_code: 'EARLYGAP' })).data.error, /already has a reduced TrustGap fee/);
     await assertBooksBalance(t);
   });
 });

@@ -74,7 +74,7 @@ describe('Google Sheets copy', () => {
     const tab = (name) => written.data.find((d) => d.range === `'${name}'!A1`).values;
     const orders = tab('Orders');
     assert.equal(orders[1][1], 'paid');
-    assert.equal(orders[1][7], 49957);
+    assert.equal(orders[1][7], 50025);
     assert.equal(orders[1][6], 'Lagos');
     assert.ok(orders[1][14] && orders[1][15], 'both confirmations are recorded with their times');
     const marketing = tab('Marketing contacts');

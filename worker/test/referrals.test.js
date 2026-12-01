@@ -28,7 +28,7 @@ async function completeOrder(t, sellerToken, dealToken, buyer = BUYER) {
 }
 
 describe('referrals', () => {
-  test('invite → 2 free deals for the new seller → their first completed order earns the inviter a free deal', async () => {
+  test('invite → 2 half-fee deals for the new seller → their first completed order earns the inviter one', async () => {
     const t = boot();
     const ada = await onboardSeller(t);
     const card = (await t.get('/api/seller/dashboard', ada)).data.referral;
@@ -40,13 +40,14 @@ describe('referrals', () => {
     const bob = await invitedSeller(t, card.code);
     assert.equal((await t.get('/api/seller/me', bob)).data.seller.free_deals, 2);
     const q = await t.post('/api/seller/quote', DEAL, bob);
-    assert.equal(q.data.price.platformFee, 0);
+    assert.equal(q.data.price.platformFee, 90_000, '50% off, never free');
     assert.equal(q.data.promo.free_deal, true);
+    assert.equal(q.data.promo.saving, 90_000);
     // Unticking "use a free deal" keeps it for later.
-    assert.equal((await t.post('/api/seller/quote', { ...DEAL, use_free_deal: 'no' }, bob)).data.price.platformFee, 67_500);
+    assert.equal((await t.post('/api/seller/quote', { ...DEAL, use_free_deal: 'no' }, bob)).data.price.platformFee, 180_000);
 
     const deal = await createDeal(t, bob);
-    assert.equal(deal.price.platformFee, 0);
+    assert.equal(deal.price.platformFee, 90_000);
     assert.equal((await t.get('/api/seller/me', bob)).data.seller.free_deals, 1);
     const order = await completeOrder(t, bob, deal.token);
 
@@ -54,9 +55,9 @@ describe('referrals', () => {
     assert.equal(after.invited, 1);
     assert.equal(after.active, 1);
     assert.equal(after.free_deals, 1, 'the inviter earned a free deal');
-    assert.match((await t.db("SELECT sms FROM outbox WHERE event = 'referral_rewarded'"))[0].sms, /Bola Phones, who joined with your invite/);
+    assert.match((await t.db("SELECT sms FROM outbox WHERE event = 'referral_rewarded'"))[0].sms, /Bola Phones, who joined with your invite.*a half-fee deal \(50% off the TrustGap fee\)/);
     const waived = await t.db("SELECT amount, counterparty, status FROM ledger WHERE kind = 'fee_waived' AND order_id = ?", order.id);
-    assert.deepEqual(waived, [{ amount: 67_500, counterparty: 'referral', status: 'info' }]);
+    assert.deepEqual(waived, [{ amount: 90_000, counterparty: 'referral', status: 'info' }]);
   });
 
   test('no reward for the same person, small orders, or a disputed order; a link that expires gives the free deal back', async () => {
@@ -116,7 +117,7 @@ describe('ledger segments', () => {
     const seg = Object.fromEntries(all.segments.map((s) => [s.key, s]));
     assert.deepEqual(Object.keys(seg), ['in', 'out', 'revenue', 'costs', 'giveaways', 'other', 'problems']);
     assert.ok(seg.in.total > 0);
-    assert.equal(seg.revenue.total, 67_500, 'the TrustGap fee (own riders: no delivery margin)');
+    assert.equal(seg.revenue.total, 180_000, 'the TrustGap fee (own riders: no delivery margin)');
     const revenue = (await t.get('/api/admin/ledger?segment=revenue', a)).data;
     assert.equal(revenue.segment, 'revenue');
     assert.ok(revenue.entries.every((e) => ['platform_fee', 'delivery_margin', 'dispute_fee'].includes(e.kind)));

@@ -1,12 +1,12 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { nairaToKobo, quote, platformFee, splitCharges, formatNaira } from '../src/lib/money.js';
+import { nairaToKobo, quote, platformFee, halfFee, processingCost, refundFee, splitCharges, formatNaira } from '../src/lib/money.js';
+import { loadConfig } from '../src/config.js';
 import { namesMatch } from '../src/lib/names.js';
 import { encrypt, decrypt, signLink, verifyLink, safeEqual } from '../src/lib/crypto.js';
 import { parseMonnifyDate } from '../src/providers/identity/monnify.js';
 
-const fee = { percent: 1.5, minKobo: 10_000, maxKobo: 300_000 };
-const processing = { percent: 2, payoutFeeKobo: 5_779, capKobo: 200_000 };
+const fee = { percent: 4, minKobo: 100_000, maxKobo: 3_000_000 };
 
 test('nairaToKobo parses amounts people type', () => {
   assert.equal(nairaToKobo('45,000'), 4_500_000);
@@ -16,38 +16,58 @@ test('nairaToKobo parses amounts people type', () => {
   assert.equal(formatNaira(5_023_800), '₦50,238');
 });
 
-test('TrustGap fee has a minimum and a ₦3,000 cap', () => {
-  assert.equal(platformFee(500_000, fee), 10_000); // 1.5% of ₦5,000 = ₦75 -> min ₦100
-  assert.equal(platformFee(4_500_000, fee), 67_500);
-  assert.equal(platformFee(20_000_000, fee), 300_000); // ₦200,000 -> exactly ₦3,000
-  assert.equal(platformFee(25_000_000, fee), 300_000); // ₦250,000 -> ₦3,750, capped at ₦3,000
-  assert.equal(platformFee(50_000_000, { ...fee, maxKobo: 0 }), 750_000); // cap 0 = no cap
+test('TrustGap fee: 4% of the item, at least ₦1,000, at most ₦30,000', () => {
+  assert.equal(platformFee(500_000, fee), 100_000); // 4% of ₦5,000 = ₦200 -> minimum ₦1,000
+  assert.equal(platformFee(2_500_000, fee), 100_000); // ₦25,000 -> exactly ₦1,000
+  assert.equal(platformFee(4_500_000, fee), 180_000);
+  assert.equal(platformFee(75_000_000, fee), 3_000_000); // ₦750,000 -> exactly ₦30,000
+  assert.equal(platformFee(100_000_000, fee), 3_000_000); // ₦1,000,000 -> ₦40,000, capped
+  assert.equal(platformFee(4_512_300, fee), 180_500); // whole naira
+  assert.equal(platformFee(50_000_000, { ...fee, maxKobo: 0 }), 2_000_000); // cap 0 = no cap
 });
 
-test('quote: totals balance and TrustGap always keeps its fee after Flutterwave costs', () => {
+test('EARLYGAP halves the fee, in whole naira', () => {
+  assert.equal(halfFee(180_000), 90_000);
+  assert.equal(halfFee(100_000), 50_000);
+  assert.equal(halfFee(180_100), 90_100); // ₦900.50 rounds to ₦901
+  assert.equal(halfFee(0), 0);
+});
+
+test('quote: one TrustGap fee, nothing else added, and the totals balance', () => {
   for (const itemPrice of [50_000, 4_500_001, 9_500_000, 30_000_000]) {
     for (const deliveryPayer of ['buyer', 'seller']) {
       for (const feePayer of ['buyer', 'seller', 'split']) {
-        const q = quote({ itemPrice, deliveryFee: 350_000, deliveryPayer, feePayer }, fee, processing);
+        const q = quote({ itemPrice, deliveryFee: 350_000, deliveryPayer, feePayer }, fee);
         const label = `${itemPrice}/${deliveryPayer}/${feePayer}`;
-        assert.equal(q.buyerTotal - q.sellerPayout, q.deliveryFee + q.platformFee + q.processingFee, label);
-        const flutterwaveCost = Math.min(Math.ceil(q.buyerTotal * 0.02), processing.capKobo) + processing.payoutFeeKobo;
-        assert.ok(q.processingFee >= flutterwaveCost, `${label}: processing ${q.processingFee} < cost ${flutterwaveCost}`);
-        assert.ok(q.processingFee - flutterwaveCost < 200, `${label}: over-charging by more than ₦2`);
+        assert.equal(q.processingFee, 0, label);
+        assert.equal(q.buyerTotal - q.sellerPayout, q.deliveryFee + q.platformFee, label);
       }
     }
   }
-  const q = quote({ itemPrice: 4_500_000, deliveryFee: 350_000, deliveryPayer: 'buyer', feePayer: 'buyer' }, fee, processing);
-  assert.equal(q.platformFee, 67_500);
-  assert.equal(q.processingFee, 106_300);
-  assert.equal(q.buyerTotal, 5_023_800);
+  const q = quote({ itemPrice: 4_500_000, deliveryFee: 322_500, deliveryPayer: 'buyer', feePayer: 'buyer' }, fee);
+  assert.equal(q.platformFee, 180_000);
+  assert.equal(q.buyerTotal, 5_002_500, 'the home page example: ₦45,000 + ₦3,225 + ₦1,800');
   assert.equal(q.sellerPayout, 4_500_000);
+});
 
-  // A ₦250,000 deal: both fees capped, ₦3,000 + ₦2,000 + the ₦57.79 payout fee (rounded up to ₦2,058).
-  const big = quote({ itemPrice: 25_000_000, deliveryFee: 350_000, deliveryPayer: 'buyer', feePayer: 'buyer' }, fee, processing);
-  assert.equal(big.platformFee, 300_000);
-  assert.equal(big.processingFee, 205_800);
-  assert.equal(big.buyerTotal, 25_000_000 + 350_000 + 505_800);
+test('EscrowPay’s costs come out of the TrustGap fee', () => {
+  const pc = loadConfig({ PAYMENT_PROVIDER: 'escrowpay' }).processing;
+  // ₦50,025 paid in, ₦45,000 paid out: 1.5% (₦750.38) + ₦150 + ₦40 payout.
+  assert.equal(processingCost(5_002_500, 4_500_000, pc), 75_038 + 15_000 + 4_000);
+  assert.ok(processingCost(5_002_500, 4_500_000, pc) < 180_000, 'TrustGap keeps the rest of its ₦1,800');
+  // ₦1,000,000: 1.5% to ₦250k then 1.25%, + ₦150 + ₦70 payout; still inside the ₦30,000 cap.
+  const big = processingCost(100_000_000, 97_000_000, pc);
+  assert.equal(big, 375_000 + 937_500 + 15_000 + 7_000);
+  assert.ok(big < 3_000_000);
+});
+
+test('refunds: everything back minus the ₦40/₦70 transfer fee', () => {
+  const rf = { smallKobo: 4_000, largeKobo: 7_000, tierKobo: 5_000_000 };
+  assert.equal(refundFee(5_000_000, rf), 4_000); // ₦50,000 exactly
+  assert.equal(refundFee(5_002_500, rf), 7_000);
+  assert.equal(refundFee(2_000, rf), 2_000, 'never more than the refund');
+  assert.equal(refundFee(0, rf), 0);
+  assert.equal(refundFee(5_002_500, null), 0);
 });
 
 test('Monnify dates are read correctly', () => {
@@ -84,7 +104,7 @@ test('signed links verify, expire and resist tampering', async () => {
 
 test('a 50/50 split never shows kobo and the halves add up', () => {
   for (const amount of [322_500, 322_550, 105_700, 99]) {
-    const q = splitCharges({ itemPrice: 4_500_000, deliveryFee: amount, deliveryPayer: 'split', feePayer: 'split', platformFee: 67_500, processingFee: amount });
+    const q = splitCharges({ itemPrice: 4_500_000, deliveryFee: amount, deliveryPayer: 'split', feePayer: 'split', platformFee: 180_000, processingFee: amount });
     assert.equal(q.buyerDelivery % 100, 0);
     assert.equal(q.buyerProcessingShare % 100, 0);
     assert.equal(q.buyerDelivery + q.sellerDelivery, amount);

@@ -28,22 +28,22 @@ describe('happy path', () => {
     const t = boot();
     const seller = await onboardSeller(t);
     const deal = await createDeal(t, seller);
-    assert.equal(deal.price.platformFee, 67_500); // TrustGap fee 1.5%
+    assert.equal(deal.price.platformFee, 180_000); // TrustGap fee 4%
     assert.equal(deal.pickup_state, 'Lagos');
     assert.equal(deal.price.sellerPayout, 4_500_000);
 
     // Step 1: the buyer sees the whole deal but never the pickup address.
     const view = await t.get(`/api/deals/${deal.token}`);
     assert.equal(view.data.deal.price.item, 4_500_000);
-    assert.equal(view.data.deal.price.platform_fee, 67_500);
+    assert.equal(view.data.deal.price.platform_fee, 180_000);
     assert.equal(view.data.deal.ships_from, 'Lagos');
     assert.equal(view.data.deal.seller.identity_verified, true);
     assert.doesNotMatch(JSON.stringify(view.data), /Allen Avenue/);
 
     const { trackToken, track } = await buyerPays(t, deal.token);
     assert.equal(track.order.status, 'paid');
-    // Lagos → Lagos: ₦3,000 + 7.5% VAT delivery, processing recalculated on the real total.
-    assert.deepEqual(track.order.price, { item: 4_500_000, delivery: 322_500, platform_fee: 67_500, processing_fee: 105_700, promo_discount: 0, total: 4_995_700 });
+    // Lagos → Lagos: ₦3,000 + 7.5% VAT delivery, and one TrustGap fee (no separate processing line).
+    assert.deepEqual(track.order.price, { item: 4_500_000, delivery: 322_500, platform_fee: 180_000, processing_fee: 0, promo_discount: 0, total: 5_002_500 });
     assert.match(track.order.pin, /^\d{4}$/);
     assert.equal((await t.get(`/api/deals/${deal.token}`)).data.deal.status, 'paid');
 
@@ -64,7 +64,7 @@ describe('happy path', () => {
     await t.post(`/api/track/${trackToken}/accept`);
     assert.equal((await lastOrder(t)).status, 'completed');
     let l = await ledgerOf(t, order.id);
-    assert.equal(l.collected.amount, 4_995_700);
+    assert.equal(l.collected.amount, 5_002_500);
     assert.equal(l.seller_payout.amount, 4_500_000);
     // Flutterwave settles T+1, so the payout waits for the buyer's money to arrive in the wallet.
     assert.equal(l.seller_payout.status, 'pending');
@@ -72,8 +72,9 @@ describe('happy path', () => {
     await t.scheduled();
     l = await ledgerOf(t, order.id);
     assert.equal(l.seller_payout.status, 'success');
-    assert.equal(l.platform_fee.amount, 67_500);
-    assert.equal(l.processing_fee.amount, 105_700);
+    assert.equal(l.platform_fee.amount, 180_000);
+    // What the payment partner keeps comes out of the fee (simulator: Flutterwave's 2% + ₦57.79 payout).
+    assert.equal(l.processing_fee.amount, 100_050 + 5_779);
     assert.equal(l.delivery_cost.amount, 322_500);
 
     const sms = (await t.db('SELECT sms FROM outbox')).map((m) => m.sms).join('\n');
@@ -295,10 +296,10 @@ describe('disputes', () => {
 
     const admin = await adminToken(t);
     const tooMuch = await t.post(`/api/admin/disputes/${dispute.id}/resolve`,
-      { buyer_refund: '49957', seller_payout: '1', seller_charge: '0', note: 'Testing the limit check here' }, admin);
+      { buyer_refund: '50025', seller_payout: '1', seller_charge: '0', note: 'Testing the limit check here' }, admin);
     assert.match(tooMuch.data.error, /cannot exceed/);
     const decided = await t.post(`/api/admin/disputes/${dispute.id}/resolve`,
-      { buyer_refund: '49957', seller_payout: '0', seller_charge: '7000', note: 'Rider photo shows size 40. Seller sent the wrong size.' }, admin);
+      { buyer_refund: '50025', seller_payout: '0', seller_charge: '7000', note: 'Rider photo shows size 40. Seller sent the wrong size.' }, admin);
     assert.equal(decided.data.waiting_for_return, true, 'the rider still has the parcel');
     assert.equal((await lastOrder(t)).status, 'disputed');
     assert.equal((await t.one('SELECT status FROM disputes')).status, 'awaiting_return');
@@ -315,7 +316,7 @@ describe('disputes', () => {
     assert.equal((await t.post(`/api/rider/${rt}/return-pin`, { pin: view.pin })).status, 200);
     assert.equal((await lastOrder(t)).status, 'refunded');
     assert.equal((await lastOrder(t)).delivery_status, 'returned');
-    assert.equal((await ledgerOf(t, order.id)).buyer_refund.amount, 4_995_700);
+    assert.equal((await ledgerOf(t, order.id)).buyer_refund.amount, 5_002_500);
     assert.equal((await t.one('SELECT amount_owed FROM sellers')).amount_owed, 700_000);
 
     const blocked = await t.post('/api/seller/deals', DEAL, seller);

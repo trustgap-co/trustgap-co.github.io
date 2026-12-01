@@ -5,6 +5,12 @@ import { D1Shim } from './d1-shim.js';
 export const SITE = 'https://site.test';
 export const API = 'https://api.test';
 
+// TrustGap's real delivery margin (15%, at least ₦500, at most ₦2,000), for the tests of it.
+// The refund fee (₦40, ₦70 above ₦50,000), for the tests of it.
+export const REFUND_FEE = { REFUND_FEE_NAIRA: '40', REFUND_FEE_LARGE_NAIRA: '70' };
+
+export const MARGIN = { DELIVERY_MARGIN_PERCENT: '15', DELIVERY_MARGIN_MIN_NAIRA: '500' };
+
 export function boot(extraEnv = {}) {
   const clock = { offsetMs: 0 };
   const env = {
@@ -16,6 +22,12 @@ export function boot(extraEnv = {}) {
     API_URL: API,
     ALLOWED_ORIGINS: SITE,
     __clock: () => new Date(Date.now() + clock.offsetMs),
+    // Delivery prices as they are in tests of other features; tests of the margin pass MARGIN.
+    DELIVERY_MARGIN_PERCENT: '0',
+    DELIVERY_MARGIN_MIN_NAIRA: '0',
+    // Refunds in full in tests of other features; tests of the refund fee pass REFUND_FEE.
+    REFUND_FEE_NAIRA: '0',
+    REFUND_FEE_LARGE_NAIRA: '0',
     ...extraEnv,
   };
   const pending = [];

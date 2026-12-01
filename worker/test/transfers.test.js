@@ -89,7 +89,7 @@ test('too little: nothing moves, the buyer is told to stop, staff are alerted; a
   const refund = await t.one("SELECT amount, status FROM ledger WHERE kind = 'buyer_refund'");
   assert.equal(refund.amount, total - 100000);
   assert.equal((await t.post(`/api/admin/orders/${order.id}/payment-review`, { tx_ref: ref, action: 'refund' }, token)).status, 409, 'never refunded twice');
-  assert.match((await t.one("SELECT sms FROM outbox WHERE event = 'payment_review_refund'")).sms, /refunded in full/);
+  assert.match((await t.one("SELECT sms FROM outbox WHERE event = 'payment_review_refund'")).sms, /is being refunded to your/);
   // The buyer can now pay the right amount to a new number.
   const again = (await t.post(`/api/track/${trackToken}/transfer-account`)).data.transfer;
   assert.ok(again.account_number);

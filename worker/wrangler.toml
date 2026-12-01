@@ -37,8 +37,9 @@ FEE_CAP_NAIRA = "15000"           # TrustGap fee never more than this per deal (
 # PAYOUT_FEE_NAIRA = "57.79"
 # SETTLEMENT_HOURS = "24"
 MAX_DEAL_NAIRA = "1000000"        # above this, sellers contact support (admin can raise it per seller)
-DELIVERY_MARGIN_PERCENT = "15"    # TrustGap delivery = courier cost + this (Fez only)
+DELIVERY_MARGIN_PERCENT = "15"    # TrustGap delivery = courier or rider cost + this (Fez and your own riders)
 DELIVERY_MARGIN_CAP_NAIRA = "2000"
+DELIVERY_MARGIN_MIN_NAIRA = "500"
 DISPUTE_FEE_NAIRA = "15000"        # paid by whoever is at fault; 0 = off
 DISPUTE_FEE_PERCENT = "4"         # of the item price, between the minimum and DISPUTE_FEE_NAIRA
 DISPUTE_FEE_MIN_NAIRA = "1000"
