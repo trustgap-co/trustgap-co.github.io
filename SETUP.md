@@ -397,7 +397,7 @@ pays sellers with the **Transfers API** once delivery is confirmed. The app alre
   payout fee, passed on at cost). **If you typed `FEE_CAP_NAIRA = 3000` or `MAX_DEAL_NAIRA = 300000` into
   Cloudflare earlier, delete them** (or set 15000 and 1000000): typed values win over the new defaults,
   and Admin → Orders warns you while they're there. Other revenue settings, all optional:
-  `DELIVERY_MARGIN_PERCENT` (15) and `DELIVERY_MARGIN_CAP_NAIRA` (2000) for TrustGap's delivery price on
+  `DELIVERY_MARGIN_PERCENT` (15), `DELIVERY_MARGIN_MIN_NAIRA` (500) and `DELIVERY_MARGIN_CAP_NAIRA` (2000) for TrustGap's delivery price on
   Fez; `DISPUTE_FEE_NAIRA` (15000, `0` = off), `DISPUTE_FEE_PERCENT` (4) and `DISPUTE_FEE_MIN_NAIRA`
   (1000); `MAX_DEAL_NAIRA` (1000000). Change `FEE_CAP_NAIRA`, `PROCESSING_PERCENT`, `PROCESSING_CAP_NAIRA` or `PAYOUT_FEE_NAIRA` (Text variables in
   Cloudflare) if you change your cap or your merchant agreement differs; `0` means no cap.
@@ -489,9 +489,10 @@ Still to ask Flutterwave (their integrations team offered a walkthrough):
 
 ## 7. Fez Delivery
 
-Until Fez is switched on, `LOGISTICS_PROVIDER = "manual"`: delivery is priced from a simple table
+Until Fez is switched on, `LOGISTICS_PROVIDER = "manual"`: your riders' cost comes from a simple table
 (₦3,000 within the same state, ₦6,000 to another state, + 7.5% VAT; change with
-`DELIVERY_SAME_STATE_NAIRA` / `DELIVERY_OTHER_STATE_NAIRA`), and when a seller books pickup the admin
+`DELIVERY_SAME_STATE_NAIRA` / `DELIVERY_OTHER_STATE_NAIRA`), plus TrustGap's handling margin (15%, at
+least ₦500, at most ₦2,000), shown to buyers as one delivery fee, and when a seller books pickup the admin
 order page shows a **rider link** (signed, 14 days) for your own rider, who enters the buyer's PIN.
 
 With Fez (`worker/src/providers/logistics/fez.js`, built from Fez's API docs):
