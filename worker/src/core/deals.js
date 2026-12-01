@@ -4,7 +4,7 @@ import { checkSellerPromo } from './promo.js';
 import { availableFreeDeal, freeDealsLeft, refCode, FREE_DEAL_CODE } from './referrals.js';
 import { fillConsent } from '../lib/terms.js';
 import { randomToken } from '../lib/crypto.js';
-import { nairaToKobo, splitCharges, platformFee, processingFee, buyerPart, formatNaira, deliveryPrice, disputeFee } from '../lib/money.js';
+import { nairaToKobo, splitCharges, platformFee, halfFee, formatNaira, deliveryPrice, disputeFee } from '../lib/money.js';
 import { normaliseState } from '../lib/states.js';
 import { deliveryEstimate } from '../lib/eta.js';
 import { INSPECTION_OPTIONS } from './common.js';
@@ -45,15 +45,21 @@ export const dealLimit = (ctx, seller) => {
   return ctx.payments?.name === 'escrowpay' ? Math.min(limit, ESCROWPAY_ITEM_LIMIT) : limit;
 };
 
-// TrustGap's delivery price for a courier cost: the cost plus the handling margin. Your own riders'
-// prices (manual) are already your prices.
-export const ourDeliveryPrice = (ctx, courierKobo) =>
-  (ctx.logistics.name === 'manual' ? courierKobo : deliveryPrice(courierKobo, ctx.config.deliveryMargin));
+// TrustGap's delivery price: what the courier or your own rider costs, plus TrustGap's handling margin
+// (15%, at least ₦500, at most ₦2,000), shown to buyers and sellers as one delivery fee. The ledger
+// keeps the two apart when pickup is booked (delivery_cost and delivery_margin).
+export const ourDeliveryPrice = (ctx, courierKobo) => deliveryPrice(courierKobo, ctx.config.deliveryMargin);
 
-// Delivery price (courier cost from Fez /order/cost or the manual table, plus TrustGap's margin), the
-// TrustGap fee, and payment processing grossed up on the real total. With an early-access code there
-// is no TrustGap fee. Returns the price and, separately, the courier's cost (never shown to users).
-async function priceDeal(ctx, p, { promo = false } = {}) {
+// Delivery price (courier cost from Fez /order/cost or the manual table, plus TrustGap's margin) and the
+// TrustGap fee (one percentage; the payment partner's charges come out of it). An early-access code
+// or a referral half-fee deal halves the fee (never both). Returns the price and, separately, the courier's
+// cost (never shown to users).
+export const dealFee = (ctx, itemPrice, { promo = false, free = false } = {}) => {
+  const full = platformFee(itemPrice, ctx.config.fee);
+  return promo || free ? halfFee(full) : full;
+};
+
+async function priceDeal(ctx, p, { promo = false, free = false } = {}) {
   let courierCost;
   try {
     ({ feeKobo: courierCost } = await ctx.logistics.quote({ pickupState: p.pickupState, dropoffState: p.deliveryState, weightKg: p.weightKg }));
@@ -67,13 +73,8 @@ async function priceDeal(ctx, p, { promo = false } = {}) {
   if (minPrice && p.itemPrice < minPrice) {
     throw new UserError(`For delivery to ${p.deliveryState} (${formatNaira(deliveryFee)}), the item price must be at least ${formatNaira(minPrice)}: ${ctx.config.minPriceDeliveryMultiple === 2 ? 'twice' : `${ctx.config.minPriceDeliveryMultiple} times`} the delivery fee, so a return is always covered.`);
   }
-  const pf = promo ? 0 : platformFee(p.itemPrice, ctx.config.fee);
-  const buyerShare = p.feePayer === 'buyer' ? 1 : p.feePayer === 'split' ? 0.5 : 0;
-  const pr = processingFee(
-    { itemPrice: p.itemPrice, buyerDelivery: buyerPart(p.deliveryPayer, deliveryFee), platform: pf, buyerShare },
-    ctx.config.processing,
-  );
-  const q = splitCharges({ itemPrice: p.itemPrice, deliveryFee, deliveryPayer: p.deliveryPayer, feePayer: p.feePayer, platformFee: pf, processingFee: pr });
+  const pf = dealFee(ctx, p.itemPrice, { promo, free });
+  const q = splitCharges({ itemPrice: p.itemPrice, deliveryFee, deliveryPayer: p.deliveryPayer, feePayer: p.feePayer, platformFee: pf, processingFee: 0 });
   if (q.sellerPayout <= 0) {
     throw new UserError(`Delivery to ${p.deliveryState} plus fees is more than you would receive. Adjust the price or who pays.`);
   }
@@ -87,8 +88,8 @@ export async function previewDeal(ctx, input, seller) {
   const revising = input.replaces ? Number(input.replaces) : null;
   const promo = await checkSellerPromo(ctx, seller, input.promo_code, revising);
   const free = promo ? null : await useFreeDeal(ctx, seller, input, revising);
-  const { q } = await priceDeal(ctx, p, { promo: Boolean(promo || free) });
-  const saving = platformFee(p.itemPrice, ctx.config.fee);
+  const { q } = await priceDeal(ctx, p, { promo: Boolean(promo), free: Boolean(free) });
+  const saving = platformFee(p.itemPrice, ctx.config.fee) - q.platformFee;
   return {
     pickup_state: p.pickupState,
     delivery_state: p.deliveryState,
@@ -100,7 +101,7 @@ export async function previewDeal(ctx, input, seller) {
   };
 }
 
-// A free deal (from referrals) is used on the next link automatically, unless the seller unticks
+// A half-fee deal (from referrals) is used on the next link automatically, unless the seller unticks
 // "Use a free deal" (use_free_deal = 'no') or types an early-access code instead.
 async function useFreeDeal(ctx, seller, input, revising) {
   if (input.use_free_deal === 'no' || input.use_free_deal === false) return null;
@@ -148,7 +149,7 @@ export async function createDeal(ctx, seller, input) {
   const p = pricingInput(ctx, input, seller);
   const promo = await checkSellerPromo(ctx, seller, input.promo_code, replaced?.id ?? null);
   const free = promo ? null : await useFreeDeal(ctx, seller, input, replaced?.id ?? null);
-  const { q, courierCost } = await priceDeal(ctx, p, { promo: Boolean(promo || free) });
+  const { q, courierCost } = await priceDeal(ctx, p, { promo: Boolean(promo), free: Boolean(free) });
   const dFee = disputeFee(p.itemPrice, ctx.config.disputeFee);
   // The seller confirms the item's condition in a pop-up, seeing what a false description costs them.
   if (input.condition_confirmed !== true && input.condition_confirmed !== 'yes') {
@@ -197,7 +198,7 @@ export async function createDeal(ctx, seller, input) {
       inspection_hours: inspectionHours,
       photo_count: photoCount,
       promo_code: promo || (free ? FREE_DEAL_CODE : null),
-      fee_waived: promo || free ? platformFee(p.itemPrice, ctx.config.fee) : 0,
+      fee_waived: platformFee(p.itemPrice, ctx.config.fee) - q.platformFee,
       condition_confirmed_at: iso(now),
       condition_pledge: fillConsent('seller', q.deliveryFee, dFee),
       status: 'open',

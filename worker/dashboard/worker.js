@@ -1819,21 +1819,23 @@ function loadConfig(env) {
     // Card checkout (Flutterwave or the simulator). EscrowPay takes bank transfers only.
     cardPayments: !escrowPay,
     requireSellerId: env.REQUIRE_SELLER_ID !== "false",
-    // TrustGap fee: FEE_PERCENT of the price up to FEE_TIER_NAIRA, FEE_PERCENT_ABOVE on the rest,
-    // with a minimum and a cap (a cap of 0 means no cap). 1.5% to ₦200,000, then 1%, at most ₦15,000.
+    // The TrustGap fee: one percentage of the item price (FEE_PERCENT, 4%), at least FEE_MIN_NAIRA
+    // (₦1,000) and at most FEE_CAP_NAIRA (₦30,000; 0 = no cap). TrustGap pays its payment partner's
+    // charges out of it. FEE_TIER_NAIRA + FEE_PERCENT_ABOVE can set a lower rate above a price (unset: none).
     fee: {
-      percent: num(env.FEE_PERCENT, 1.5),
-      tierKobo: num(env.FEE_TIER_NAIRA, 2e5) * 100,
-      percentAbove: num(env.FEE_PERCENT_ABOVE, 1),
-      minKobo: num(env.FEE_MIN_NAIRA, 100) * 100,
-      maxKobo: num(env.FEE_CAP_NAIRA, 15e3) * 100
+      percent: num(env.FEE_PERCENT, 4),
+      tierKobo: num(env.FEE_TIER_NAIRA, 0) * 100,
+      percentAbove: env.FEE_PERCENT_ABOVE ? Number(env.FEE_PERCENT_ABOVE) : null,
+      minKobo: num(env.FEE_MIN_NAIRA, 1e3) * 100,
+      maxKobo: num(env.FEE_CAP_NAIRA, 3e4) * 100
     },
     // Delivery is TrustGap's own service, priced as the courier's cost plus a handling margin
-    // (DELIVERY_MARGIN_PERCENT, at most DELIVERY_MARGIN_CAP_NAIRA). Not added to your own riders'
-    // prices (LOGISTICS_PROVIDER=manual), which you set directly.
+    // (DELIVERY_MARGIN_PERCENT, at least DELIVERY_MARGIN_MIN_NAIRA, at most DELIVERY_MARGIN_CAP_NAIRA), for Fez
+    // and your own riders alike. Shown as one delivery fee; the ledger keeps cost and margin apart.
     deliveryMargin: {
       percent: num(env.DELIVERY_MARGIN_PERCENT, 15),
-      capKobo: num(env.DELIVERY_MARGIN_CAP_NAIRA, 2e3) * 100
+      capKobo: num(env.DELIVERY_MARGIN_CAP_NAIRA, 2e3) * 100,
+      minKobo: num(env.DELIVERY_MARGIN_MIN_NAIRA, 500) * 100
     },
     // Dispute fee, paid by whoever TrustGap finds at fault: DISPUTE_FEE_PERCENT of the item price,
     // between DISPUTE_FEE_MIN_NAIRA and DISPUTE_FEE_NAIRA. DISPUTE_FEE_NAIRA = 0 switches it off.
@@ -1842,14 +1844,16 @@ function loadConfig(env) {
       percent: num(env.DISPUTE_FEE_PERCENT, 4),
       minKobo: num(env.DISPUTE_FEE_MIN_NAIRA, 1e3) * 100
     },
-    // Flutterwave: 2% capped at ₦2,000, plus a ₦57.79 transfer (₦53.75 + 7.5% VAT, worst case).
-    // EscrowPay: 1.5% (1.25% above ₦250,000, so 1.5% is the worst case) with no cap, plus ₦150 per
-    // transaction and ₦70 for the payout (₦40 up to ₦50,000): ₦220.
-    processing: {
-      percent: num(env.PROCESSING_PERCENT, escrowPay ? 1.5 : 2),
-      capKobo: num(env.PROCESSING_CAP_NAIRA, escrowPay ? 0 : 2e3) * 100,
-      // 0 = no cap
-      payoutFeeKobo: Math.round(num(env.PAYOUT_FEE_NAIRA, escrowPay ? 220 : 57.79) * 100)
+    // What the payment partner keeps, for the ledger's costs (customers never see it; it comes out of
+    // the TrustGap fee). EscrowPay: 1.5% of the payment (1.25% above ₦250,000), ₦150 per payment, and
+    // ₦40 for the payout (₦70 above ₦50,000). Flutterwave: 2% capped at ₦2,000, and ₦57.79 per transfer.
+    processing: escrowPay ? { percent: 1.5, tierKobo: 25e6, percentAbove: 1.25, capKobo: 0, fixedKobo: 15e3, payoutSmallKobo: 4e3, payoutLargeKobo: 7e3, payoutTierKobo: 5e6 } : { percent: 2, tierKobo: 0, percentAbove: 2, capKobo: 2e5, fixedKobo: 0, payoutSmallKobo: 5779, payoutLargeKobo: 5779, payoutTierKobo: 0 },
+    // Taken off every refund: what the payment partner charges to send it (REFUND_FEE_NAIRA ₦40 up to
+    // ₦50,000, REFUND_FEE_LARGE_NAIRA ₦70 above). The buyer accepts this before paying.
+    refundFee: {
+      smallKobo: Math.round(num(env.REFUND_FEE_NAIRA, 40) * 100),
+      largeKobo: Math.round(num(env.REFUND_FEE_LARGE_NAIRA, 70) * 100),
+      tierKobo: 5e6
     },
     // Flutterwave settles collections into the wallet T+1, so seller payouts wait this long after payment.
     // EscrowPay holds the buyer's money at the bank from the moment it arrives, so there is no wait.
@@ -3677,7 +3681,7 @@ async function rewardReferral(ctx, order) {
   await ctx.notify.send({
     event: "referral_rewarded",
     phone: referrer.phone,
-    sms: `TrustGap: ${referred.business_name}, who joined with your invite, just completed their first protected deal. You\u2019ve earned ${cfg.rewardDeals === 1 ? "a free deal" : `${cfg.rewardDeals} free deals`} (no TrustGap fee), used on your next link.${total === cfg.ambassadorAt ? " You are now a TrustGap Ambassador: buyers see your badge." : ""}`
+    sms: `TrustGap: ${referred.business_name}, who joined with your invite, just completed their first protected deal. You\u2019ve earned ${cfg.rewardDeals === 1 ? "a half-fee deal" : `${cfg.rewardDeals} half-fee deals`} (50% off the TrustGap fee), used on your next link.${total === cfg.ambassadorAt ? " You are now a TrustGap Ambassador: buyers see your badge." : ""}`
   });
   return { referrer_id: referrer.id };
 }
@@ -4030,14 +4034,31 @@ function platformFee(itemPriceKobo, fee) {
   const tier = fee.tierKobo || Infinity;
   const above = Math.max(0, itemPriceKobo - tier);
   const raw = ((itemPriceKobo - above) * fee.percent + above * (fee.percentAbove ?? fee.percent)) / 100;
-  const pf = Math.max(fee.minKobo, Math.round(raw));
+  const pf = Math.max(fee.minKobo, Math.round(raw / 100) * 100);
   return fee.maxKobo ? Math.min(fee.maxKobo, pf) : pf;
 }
 __name(platformFee, "platformFee");
+var halfFee = /* @__PURE__ */ __name((feeKobo) => Math.round(feeKobo / 200) * 100, "halfFee");
+function processingCost(paymentKobo, payoutKobo, pc) {
+  const tier = pc.tierKobo || Infinity;
+  let pct = (Math.min(paymentKobo, tier) * pc.percent + Math.max(0, paymentKobo - tier) * (pc.percentAbove ?? pc.percent)) / 100;
+  if (pc.capKobo) pct = Math.min(pct, pc.capKobo);
+  const payout = payoutKobo > 0 ? pc.payoutTierKobo && payoutKobo > pc.payoutTierKobo ? pc.payoutLargeKobo : pc.payoutSmallKobo : 0;
+  return Math.round(pct) + (pc.fixedKobo || 0) + (payout || 0);
+}
+__name(processingCost, "processingCost");
+function refundFee(amountKobo, rf) {
+  if (!(amountKobo > 0) || !rf) return 0;
+  const fee = rf.tierKobo && amountKobo > rf.tierKobo ? rf.largeKobo : rf.smallKobo;
+  return Math.min(fee || 0, amountKobo);
+}
+__name(refundFee, "refundFee");
 function deliveryPrice(courierKobo, margin) {
-  if (!margin?.percent) return courierKobo;
-  const m = Math.round(courierKobo * margin.percent / 100);
-  return Math.ceil((courierKobo + (margin.capKobo ? Math.min(m, margin.capKobo) : m)) / 100) * 100;
+  if (!margin?.percent && !margin?.minKobo) return courierKobo;
+  let m = Math.round(courierKobo * (margin.percent || 0) / 100);
+  if (margin.capKobo) m = Math.min(m, margin.capKobo);
+  if (margin.minKobo) m = Math.max(m, margin.minKobo);
+  return Math.ceil((courierKobo + m) / 100) * 100;
 }
 __name(deliveryPrice, "deliveryPrice");
 function disputeFee(itemPriceKobo, d) {
@@ -4045,14 +4066,6 @@ function disputeFee(itemPriceKobo, d) {
   return Math.min(d.maxKobo, Math.max(d.minKobo, Math.round(itemPriceKobo * d.percent / 100 / 100) * 100));
 }
 __name(disputeFee, "disputeFee");
-var ceilNaira = /* @__PURE__ */ __name((kobo) => Math.ceil(kobo / 100) * 100, "ceilNaira");
-function processingFee({ itemPrice, buyerDelivery, platform, buyerShare }, processing) {
-  const r = processing.percent / 100;
-  const roundingAllowance = buyerShare === 0.5 ? 200 : 0;
-  const pr = (r * (itemPrice + buyerDelivery + buyerShare * platform + roundingAllowance) + processing.payoutFeeKobo) / (1 - r * buyerShare);
-  return ceilNaira(processing.capKobo ? Math.min(pr, processing.capKobo + processing.payoutFeeKobo) : pr);
-}
-__name(processingFee, "processingFee");
 var buyerPart = /* @__PURE__ */ __name((payer, amount) => payer === "buyer" ? amount : payer === "split" ? Math.ceil(amount / 200) * 100 : 0, "buyerPart");
 function splitCharges({ itemPrice, deliveryFee, deliveryPayer, feePayer, platformFee: pf, processingFee: pr }) {
   const buyerDelivery = buyerPart(deliveryPayer, deliveryFee);
@@ -4143,6 +4156,7 @@ var RULES2 = /* @__PURE__ */ __name((deal) => [
   "Check the item at the door. Only give the rider your 4-digit delivery PIN if it matches this description.",
   `After delivery you have ${deal.inspection_hours % 24 === 0 && deal.inspection_hours > 24 ? `${deal.inspection_hours / 24} days` : `${deal.inspection_hours} hours`} (set by the seller for this deal) to report a hidden problem. If you report nothing, the payment is expected to be released to the seller when that time ends. A report holds it for review.`,
   `If the seller does not hand the item to the courier within ${deal.delivery_days} day(s), you get a full refund.`,
+  "Every refund is sent minus the bank transfer fee: \u20A640, or \u20A670 for a refund above \u20A650,000.",
   "Wrong, fake, damaged or not-as-described item: the item goes back to the seller and you get a full refund.",
   "If you refuse a correct item, the cost of delivery and return may be deducted from your refund. Every deduction is shown to you in writing.",
   "Disputes are decided by TrustGap staff using evidence from both sides and the courier. You can appeal once by replying to the decision.",
@@ -5560,8 +5574,12 @@ var dealLimit = /* @__PURE__ */ __name((ctx, seller) => {
   const limit2 = Math.max(ctx.config.maxDealKobo, seller?.deal_limit || 0);
   return ctx.payments?.name === "escrowpay" ? Math.min(limit2, ESCROWPAY_ITEM_LIMIT) : limit2;
 }, "dealLimit");
-var ourDeliveryPrice = /* @__PURE__ */ __name((ctx, courierKobo) => ctx.logistics.name === "manual" ? courierKobo : deliveryPrice(courierKobo, ctx.config.deliveryMargin), "ourDeliveryPrice");
-async function priceDeal(ctx, p2, { promo = false } = {}) {
+var ourDeliveryPrice = /* @__PURE__ */ __name((ctx, courierKobo) => deliveryPrice(courierKobo, ctx.config.deliveryMargin), "ourDeliveryPrice");
+var dealFee = /* @__PURE__ */ __name((ctx, itemPrice, { promo = false, free = false } = {}) => {
+  const full = platformFee(itemPrice, ctx.config.fee);
+  return promo || free ? halfFee(full) : full;
+}, "dealFee");
+async function priceDeal(ctx, p2, { promo = false, free = false } = {}) {
   let courierCost;
   try {
     ({ feeKobo: courierCost } = await ctx.logistics.quote({ pickupState: p2.pickupState, dropoffState: p2.deliveryState, weightKg: p2.weightKg }));
@@ -5573,13 +5591,8 @@ async function priceDeal(ctx, p2, { promo = false } = {}) {
   if (minPrice && p2.itemPrice < minPrice) {
     throw new UserError(`For delivery to ${p2.deliveryState} (${formatNaira(deliveryFee)}), the item price must be at least ${formatNaira(minPrice)}: ${ctx.config.minPriceDeliveryMultiple === 2 ? "twice" : `${ctx.config.minPriceDeliveryMultiple} times`} the delivery fee, so a return is always covered.`);
   }
-  const pf = promo ? 0 : platformFee(p2.itemPrice, ctx.config.fee);
-  const buyerShare = p2.feePayer === "buyer" ? 1 : p2.feePayer === "split" ? 0.5 : 0;
-  const pr = processingFee(
-    { itemPrice: p2.itemPrice, buyerDelivery: buyerPart(p2.deliveryPayer, deliveryFee), platform: pf, buyerShare },
-    ctx.config.processing
-  );
-  const q = splitCharges({ itemPrice: p2.itemPrice, deliveryFee, deliveryPayer: p2.deliveryPayer, feePayer: p2.feePayer, platformFee: pf, processingFee: pr });
+  const pf = dealFee(ctx, p2.itemPrice, { promo, free });
+  const q = splitCharges({ itemPrice: p2.itemPrice, deliveryFee, deliveryPayer: p2.deliveryPayer, feePayer: p2.feePayer, platformFee: pf, processingFee: 0 });
   if (q.sellerPayout <= 0) {
     throw new UserError(`Delivery to ${p2.deliveryState} plus fees is more than you would receive. Adjust the price or who pays.`);
   }
@@ -5592,8 +5605,8 @@ async function previewDeal(ctx, input, seller) {
   const revising = input.replaces ? Number(input.replaces) : null;
   const promo = await checkSellerPromo(ctx, seller, input.promo_code, revising);
   const free = promo ? null : await useFreeDeal(ctx, seller, input, revising);
-  const { q } = await priceDeal(ctx, p2, { promo: Boolean(promo || free) });
-  const saving = platformFee(p2.itemPrice, ctx.config.fee);
+  const { q } = await priceDeal(ctx, p2, { promo: Boolean(promo), free: Boolean(free) });
+  const saving = platformFee(p2.itemPrice, ctx.config.fee) - q.platformFee;
   return {
     pickup_state: p2.pickupState,
     delivery_state: p2.deliveryState,
@@ -5646,7 +5659,7 @@ async function createDeal(ctx, seller, input) {
   const p2 = pricingInput(ctx, input, seller);
   const promo = await checkSellerPromo(ctx, seller, input.promo_code, replaced?.id ?? null);
   const free = promo ? null : await useFreeDeal(ctx, seller, input, replaced?.id ?? null);
-  const { q, courierCost } = await priceDeal(ctx, p2, { promo: Boolean(promo || free) });
+  const { q, courierCost } = await priceDeal(ctx, p2, { promo: Boolean(promo), free: Boolean(free) });
   const dFee = disputeFee(p2.itemPrice, ctx.config.disputeFee);
   if (input.condition_confirmed !== true && input.condition_confirmed !== "yes") {
     throw new UserError("Confirm that the item is in good condition, exactly as agreed with the buyer.");
@@ -5695,7 +5708,7 @@ async function createDeal(ctx, seller, input) {
       inspection_hours: inspectionHours,
       photo_count: photoCount,
       promo_code: promo || (free ? FREE_DEAL_CODE : null),
-      fee_waived: promo || free ? platformFee(p2.itemPrice, ctx.config.fee) : 0,
+      fee_waived: platformFee(p2.itemPrice, ctx.config.fee) - q.platformFee,
       condition_confirmed_at: iso(now),
       condition_pledge: fillConsent("seller", q.deliveryFee, dFee),
       status: "open",
@@ -6432,7 +6445,7 @@ async function resolvePaymentReview(ctx, orderId, { tx_ref: txRef, action }, who
   if (claim.meta.changes !== 1) throw new UserError("That payment has already been handled.", 409);
   const settles = iso(settlesAt(ctx, ctx.now()));
   await insert(ctx.env, "ledger", ledgerRow(ctx, order.id, "collected", item.got, "buyer", "success"));
-  await insert(ctx.env, "ledger", ledgerRow(ctx, order.id, "buyer_refund", item.got, "buyer", "pending", settles));
+  for (const row of refundRows(ctx, order.id, item.got, settles)) await insert(ctx.env, "ledger", row);
   await run(ctx.env, "UPDATE transfer_accounts SET status = 'refunded' WHERE tx_ref = ?", txRef);
   await logEvent(ctx, order.id, who, "payment_review_refunded", { tx_ref: txRef, amount: item.got });
   await sendPendingTransfers(ctx, order.id);
@@ -6441,7 +6454,10 @@ async function resolvePaymentReview(ctx, orderId, { tx_ref: txRef, action }, who
     event: "payment_review_refund",
     phone: order.buyer_phone,
     email: order.buyer_email,
-    sms: `TrustGap: your payment of ${formatNaira(item.got)} for order ${order.ref} is being refunded in full to your ${order.refund_bank_name} account ending ${order.refund_account_last4}.${PAYABLE.includes(order.status) ? ` To go ahead with the deal, pay exactly ${formatNaira(order.amount)} from your tracking page: ${trackUrl(ctx, order)}` : ""}`,
+    sms: `TrustGap: your payment of ${formatNaira(item.got)} for order ${order.ref} is being refunded${(() => {
+      const net = refundAfterFee(ctx, item.got);
+      return net < item.got ? ` (${formatNaira(net)} after the ${formatNaira(item.got - net)} transfer fee)` : "";
+    })()} to your ${order.refund_bank_name} account ending ${order.refund_account_last4}.${PAYABLE.includes(order.status) ? ` To go ahead with the deal, pay exactly ${formatNaira(order.amount)} from your tracking page: ${trackUrl(ctx, order)}` : ""}`,
     emailSubject: `Refund for order ${order.ref}`
   });
   return { order: await getOrder(ctx, order.id), action };
@@ -6553,6 +6569,19 @@ __name(resetBuyerChecks, "resetBuyerChecks");
 // src/core/orders.js
 var fakePaymentRealCourier = /* @__PURE__ */ __name((ctx) => ctx.payments.name === "mock" && Boolean(ctx.logistics.live), "fakePaymentRealCourier");
 var FAKE_PAYMENT_REAL_COURIER = "Payments are simulated (test mode) but Fez is live, so booking would send a real rider for an unpaid order. Use Fez sandbox for testing, or switch to real payments.";
+function refundRows(ctx, orderId, amount, notBefore) {
+  const fee = refundFee(amount, ctx.config.refundFee);
+  return [
+    ...amount - fee > 0 ? [ledgerRow(ctx, orderId, "buyer_refund", amount - fee, "buyer", "pending", notBefore)] : [],
+    ...fee > 0 ? [ledgerRow(ctx, orderId, "refund_fee", fee, "buyer", "success")] : []
+  ];
+}
+__name(refundRows, "refundRows");
+var refundAfterFee = /* @__PURE__ */ __name((ctx, amount) => amount - refundFee(amount, ctx.config.refundFee), "refundAfterFee");
+var feeNote = /* @__PURE__ */ __name((ctx, amount) => {
+  const fee = refundFee(amount, ctx.config.refundFee);
+  return fee ? ` (${formatNaira(amount - fee)} after the ${formatNaira(fee)} transfer fee)` : "";
+}, "feeNote");
 async function startCheckout(ctx, deal, promoInput, { acknowledged = false, termsAccepted = false } = {}) {
   deal = await refreshDeal(ctx, deal);
   if (deal.status !== "open") throw new UserError("This link is no longer available.", 410);
@@ -6569,9 +6598,9 @@ __name(startCheckout, "startCheckout");
 async function buyerPromo(ctx, deal, input) {
   const code = await checkPromo(ctx, input);
   if (!code) return null;
-  if (deal.promo_code) throw new UserError("This link already has no TrustGap fee. Keep your code for another deal.");
-  const discount = buyerPart(deal.fee_payer, deal.platform_fee);
-  if (!discount) throw new UserError("The seller pays the TrustGap fee on this deal, so your code has nothing to remove. Keep it for another deal.");
+  if (deal.promo_code) throw new UserError("This link already has a reduced TrustGap fee. Keep your code for another deal.");
+  const discount = halfFee(buyerPart(deal.fee_payer, deal.platform_fee));
+  if (!discount) throw new UserError("The seller pays the TrustGap fee on this deal, so your code has nothing to reduce. Keep it for another deal.");
   return { code, discount };
 }
 __name(buyerPromo, "buyerPromo");
@@ -6750,7 +6779,7 @@ async function markPaid(ctx, order, v, actor, { txRef = null, extra = 0, review 
         h.insert("ledger", ledgerRow(ctx, order.id, "collected", v.amount, "buyer", "success")),
         h.event(actor, "payment_received", { amount: v.amount }),
         ...txRef ? [h.sql("UPDATE transfer_accounts SET status = 'paid' WHERE tx_ref = ?", txRef)] : [],
-        ...extra > 0 ? [h.insert("ledger", ledgerRow(ctx, order.id, "buyer_refund", extra, "buyer", "pending", iso(settlesAt(ctx, now))))] : []
+        ...extra > 0 ? refundRows(ctx, order.id, extra, iso(settlesAt(ctx, now))).map((r) => h.insert("ledger", r)) : []
       ]
     );
   } catch (err) {
@@ -6764,7 +6793,7 @@ async function markPaid(ctx, order, v, actor, { txRef = null, extra = 0, review 
       orderId: order.id,
       event: "overpayment_refund",
       phone: order.buyer_phone,
-      sms: `TrustGap: you paid ${formatNaira(extra)} more than order ${order.ref} costs. The extra is being refunded to your ${order.refund_bank_name} account ending ${order.refund_account_last4}.`
+      sms: `TrustGap: you paid ${formatNaira(extra)} more than order ${order.ref} costs. The extra${feeNote(ctx, extra)} is being refunded to your ${order.refund_bank_name} account ending ${order.refund_account_last4}.`
     });
   }
   const seller = await getSeller(ctx, deal.seller_id);
@@ -6798,7 +6827,7 @@ async function refundDuplicate(ctx, order, v, actor) {
     { status: "duplicate_refunded", provider_tx_id: v.providerTxId, paid_at: iso(now), closed_at: iso(now) },
     (h) => [
       h.insert("ledger", ledgerRow(ctx, order.id, "collected", v.amount, "buyer", "success")),
-      h.insert("ledger", ledgerRow(ctx, order.id, "buyer_refund", v.amount, "buyer", "pending", settles)),
+      ...refundRows(ctx, order.id, v.amount, settles).map((r) => h.insert("ledger", r)),
       h.event(actor, "duplicate_payment_refunded")
     ]
   );
@@ -6809,7 +6838,7 @@ async function refundDuplicate(ctx, order, v, actor) {
       event: "duplicate_refund",
       phone: order.buyer_phone,
       email: order.buyer_email,
-      sms: `TrustGap: this deal had already been paid for, so your payment of ${formatNaira(v.amount)} is being refunded in full to your ${order.refund_bank_name} account ending ${order.refund_account_last4}.`
+      sms: `TrustGap: this deal had already been paid for, so your payment of ${formatNaira(v.amount)} is being refunded${feeNote(ctx, v.amount)} to your ${order.refund_bank_name} account ending ${order.refund_account_last4}.`
     });
   }
   return getOrder(ctx, order.id);
@@ -7164,7 +7193,7 @@ async function resolveDispute(ctx, disputeId, input, { by = "admin" } = {}) {
     if (res.meta.changes !== 1) throw new UserError("This dispute was already decided.");
     await logEvent(ctx, order.id, by, "dispute_decided_after_return", { buyerRefund: decision.buyerRefund, sellerPayout: decision.sellerPayout, sellerCharge: decision.sellerCharge, fault, disputeFee: decision.disputeFee, note });
     const seller = await getSeller(ctx, order.seller_id);
-    const sms = `TrustGap decision on ${order.ref}. ${decisionSummary(decision)} The refund is sent once the seller has the item back.`;
+    const sms = `TrustGap decision on ${order.ref}. ${decisionSummary({ ...decision, refundFeeKobo: refundFee(decision.buyerRefund, ctx.config.refundFee) })} The refund is sent once the seller has the item back.`;
     await ctx.notify.send({ orderId: order.id, event: "dispute_decided", phone: order.buyer_phone, email: order.buyer_email, sms });
     await ctx.notify.send({ orderId: order.id, event: "dispute_decided", phone: seller.phone, email: seller.email, sms });
     await alertDecision(ctx, order, dispute, { by, summary: decisionSummary(decision) });
@@ -7202,7 +7231,7 @@ function applyDisputeFee(fee, fault, { buyerRefund, sellerPayout, sellerCharge }
   return { sellerPayout: sellerPayout - taken, sellerCharge: sellerCharge + fee - taken, disputeFee: fee, feeTaken: taken };
 }
 __name(applyDisputeFee, "applyDisputeFee");
-var decisionSummary = /* @__PURE__ */ __name(({ buyerRefund, sellerPayout, sellerCharge, note, fault, disputeFee: dFee }) => `Refund to buyer: ${formatNaira(buyerRefund)}. Paid to seller: ${formatNaira(sellerPayout)}.${sellerCharge > 0 ? ` Charged to seller: ${formatNaira(sellerCharge)}.` : ""}${dFee ? ` At fault: the ${fault}, who pays the ${formatNaira(dFee)} dispute fee (included above).` : ""} Reason: ${note}`, "decisionSummary");
+var decisionSummary = /* @__PURE__ */ __name(({ buyerRefund, sellerPayout, sellerCharge, note, fault, disputeFee: dFee, refundFeeKobo = 0 }) => `Refund to buyer: ${formatNaira(buyerRefund)}${refundFeeKobo ? ` (${formatNaira(buyerRefund - refundFeeKobo)} after the ${formatNaira(refundFeeKobo)} transfer fee)` : ""}. Paid to seller: ${formatNaira(sellerPayout)}.${sellerCharge > 0 ? ` Charged to seller: ${formatNaira(sellerCharge)}.` : ""}${dFee ? ` At fault: the ${fault}, who pays the ${formatNaira(dFee)} dispute fee (included above).` : ""} Reason: ${note}`, "decisionSummary");
 async function settleDispute(ctx, order, dispute, { buyerRefund, sellerPayout, sellerCharge, note, by = "admin", fault = "none", disputeFee: dFee = 0, feeTaken = 0 }) {
   const now = iso(ctx.now());
   const retained = order.amount - buyerRefund - sellerPayout - feeTaken;
@@ -7228,7 +7257,7 @@ async function settleDispute(ctx, order, dispute, { buyerRefund, sellerPayout, s
       ),
       h.sql("UPDATE sellers SET amount_owed = amount_owed + ? WHERE id = ?", sellerCharge, order.seller_id),
       h.sql("UPDATE ledger SET status = 'success' WHERE order_id = ? AND kind IN ('delivery_cost', 'delivery_margin')", order.id),
-      ...buyerRefund > 0 ? [h.insert("ledger", ledgerRow(ctx, order.id, "buyer_refund", buyerRefund, "buyer", "pending", settles))] : [],
+      ...buyerRefund > 0 ? refundRows(ctx, order.id, buyerRefund, settles).map((r) => h.insert("ledger", r)) : [],
       ...sellerPayout > 0 ? [h.insert("ledger", ledgerRow(ctx, order.id, "seller_payout", sellerPayout, "seller", "pending", settles))] : [],
       ...retained > 0 ? [h.insert("ledger", ledgerRow(ctx, order.id, "platform_retained", retained, "trustgap", "success"))] : [],
       // The dispute fee: kept from the held money now, or added to the seller's debt (status 'owed').
@@ -7240,7 +7269,7 @@ async function settleDispute(ctx, order, dispute, { buyerRefund, sellerPayout, s
   if (!won) throw new UserError("This order was already decided.");
   await sendPendingTransfers(ctx, order.id);
   const seller = await getSeller(ctx, order.seller_id);
-  const summary = decisionSummary({ buyerRefund, sellerPayout, sellerCharge, note, fault, disputeFee: dFee });
+  const summary = decisionSummary({ buyerRefund, sellerPayout, sellerCharge, note, fault, disputeFee: dFee, refundFeeKobo: refundFee(buyerRefund, ctx.config.refundFee) });
   await ctx.notify.send({ orderId: order.id, event: "dispute_resolved", phone: order.buyer_phone, email: order.buyer_email, sms: `TrustGap decision on ${order.ref}. ${summary}` });
   await ctx.notify.send({ orderId: order.id, event: "dispute_resolved", phone: seller.phone, email: seller.email, sms: `TrustGap decision on ${order.ref}. ${summary}` });
 }
@@ -7261,8 +7290,10 @@ async function releaseToSeller(ctx, order, reason) {
       h.sql("UPDATE sellers SET amount_owed = amount_owed - ? WHERE id = ?", recovered, seller.id),
       h.insert("ledger", ledgerRow(ctx, order.id, "debt_recovered", recovered, "seller", "success"))
     ] : [],
-    h.insert("ledger", ledgerRow(ctx, order.id, "platform_fee", order.platform_fee, "trustgap", "success")),
-    h.insert("ledger", ledgerRow(ctx, order.id, "processing_fee", order.processing_fee, ctx.payments.name === "mock" ? "flutterwave" : ctx.payments.name, "success")),
+    // The TrustGap fee collected (on links made before the one-fee change, its separate processing line
+    // too), and what the payment partner kept from it, as a cost.
+    h.insert("ledger", ledgerRow(ctx, order.id, "platform_fee", order.platform_fee + order.processing_fee, "trustgap", "success")),
+    h.insert("ledger", ledgerRow(ctx, order.id, "processing_fee", processingCost(order.amount, payout, ctx.config.processing), ctx.payments.name === "mock" ? "flutterwave" : ctx.payments.name, "success")),
     ...payout > 0 ? [h.insert("ledger", ledgerRow(ctx, order.id, "seller_payout", payout, "seller", "pending", iso(settles)))] : [],
     ...waived.map(([amount, why]) => h.insert("ledger", ledgerRow(ctx, order.id, "fee_waived", amount, why, "info"))),
     h.event(reason === "buyer_confirmed" ? "buyer" : "system", reason)
@@ -35963,12 +35994,13 @@ FACTS ABOUT TRUSTGAP
 - Buyers verify their identity once (NIN or BVN with date of birth), checked by the payment partner; TrustGap never stores the number. Refund accounts must be in the buyer's own name.
 - Sellers sign up with their phone number, verify their identity with their NIN (or a registered business with its CAC number), and add a payout bank account in their own (or the business's) name. Links: 1 to 4 photos, the item price must be at least twice the delivery fee, links expire after 1, 6, 24 or 72 hours. Deals up to \u20A61,000,000 per link; above that the seller contacts support.
 - Fees, all shown on the link before anyone pays; the seller chooses who pays delivery and fees (buyer, seller, or half each):
-  TrustGap fee: 1.5% of the item price (1% on the part above \u20A6200,000), at least \u20A6100, at most \u20A615,000.
-  Payment processing: the payment partner's charge passed on at cost, about 1.5% plus \u20A6220.
-  Delivery: the courier price for the route and weight.
+  TrustGap fee: 4% of the item price, at least \u20A61,000, at most \u20A630,000. That is the only fee. State it plainly; don't break it down or explain what it pays for.
+  Delivery: the courier price for the route and weight, plus TrustGap's handling charge.
   Dispute fee: 4% of the item price, \u20A61,000 to \u20A615,000, paid only by whoever is at fault when TrustGap decides a dispute.
   Changing your mind, or refusing an item that matches the description: the buyer's refund is reduced by twice the delivery fee (both trips), plus the dispute fee if TrustGap has to decide it. The buyer accepts this before paying.
-- Early-access code EARLYGAP removes the TrustGap fee (not delivery or processing) from one deal, until 31 January 2027.
+- Early-access code EARLYGAP takes 50% off the TrustGap fee (delivery still applies) on one deal, until 31 January 2027.
+- Seller invites: a seller who joins with another seller's invite link gets 50% off the TrustGap fee on their first 2 deals; the inviter earns one more such deal when that seller completes their first protected deal. These can't be combined with EARLYGAP.
+- Every refund, whoever is at fault, is sent minus the bank transfer fee: \u20A640, or \u20A670 when the refund is above \u20A650,000.
 - When something goes wrong: wrong, fake, damaged or not as described: report it within the inspection window; the item goes back to the seller, then the refund is sent. Refused at the door: the same rider takes it back. Seller misses the ship-by time, or delivery isn't confirmed within 7 days of dispatch: the team reviews it. The money stays held until a decision. Both sides give their account and photos; the decision is explained in writing. Refunds are sent as soon as the decision is made (and the returned item is back with the seller), usually arriving the same day; banks can take 1 to 3 working days.
 - A seller who loses a dispute may owe a charge; it is taken from their next payout or paid from their dashboard, and they can't create links until it's paid.
 - TrustGap is in early access before launch on Monday 7 December 2026. People can join the early-access list at trustgap.co/early-access.html.
@@ -35987,7 +36019,7 @@ function dealFacts(d) {
   return [
     "THE DEAL ON THIS PAGE (from TrustGap's records; numbers only):",
     `- Status: ${d.status}. Seller identity verified: ${d.seller?.identity_verified ? "yes" : "no"}.`,
-    `- Item price ${naira2(d.price?.item)}; delivery the buyer pays ${naira2(d.price?.delivery)}; TrustGap fee the buyer pays ${naira2(d.price?.platform_fee)}; payment processing the buyer pays ${naira2(d.price?.processing_fee)}; the buyer pays ${naira2(d.price?.total)} in total.`,
+    `- Item price ${naira2(d.price?.item)}; delivery the buyer pays ${naira2(d.price?.delivery)}; TrustGap fee the buyer pays ${naira2((d.price?.platform_fee || 0) + (d.price?.processing_fee || 0))}; the buyer pays ${naira2(d.price?.total)} in total.`,
     `- Delivery paid by ${payer[d.delivery_payer] || d.delivery_payer}; fees paid by ${payer[d.fee_payer] || d.fee_payer}.`,
     `- The seller hands it to the courier within ${d.delivery_days} day(s) of payment. Inspection window: ${d.inspection_hours} hours after delivery. Dispute fee: ${naira2(d.dispute_fee)}.`,
     `- The link expires ${d.expires_at}.`
@@ -37664,10 +37696,7 @@ function settingsCheck(ctx) {
   if (ctx.payments.name === "escrowpay") {
     if (config.testMode && !ctx.payments.isTest && !ctx.payments.blocked) add("danger", "A live EscrowPay key is in use while TEST_MODE is true: pages say \u201Cno real money moves\u201D, but it does. Set TEST_MODE = false, or use your test key (sk_test_\u2026).");
     if (!env.ESCROWPAY_WEBHOOK_SECRET) add("warn", "ESCROWPAY_WEBHOOK_SECRET isn\u2019t set, so EscrowPay\u2019s notifications are refused (payments, payouts and refunds are still checked by the timers every 5 minutes). Copy the signing secret from the EscrowPay dashboard \u2192 Webhooks.");
-    if (env.PROCESSING_CAP_NAIRA && Number(env.PROCESSING_CAP_NAIRA) > 0) add("warn", `PROCESSING_CAP_NAIRA is ${env.PROCESSING_CAP_NAIRA}: that was Flutterwave\u2019s cap. EscrowPay has no cap, so delete it, or the processing line shown to customers can be less than EscrowPay charges.`);
-    if (env.PAYOUT_FEE_NAIRA && Number(env.PAYOUT_FEE_NAIRA) < 220) add("warn", `PAYOUT_FEE_NAIRA is ${env.PAYOUT_FEE_NAIRA}: that was Flutterwave\u2019s transfer fee. EscrowPay charges \u20A6150 per transaction plus \u20A670 per payout, so delete it (default 220).`);
     if (env.SETTLEMENT_HOURS && Number(env.SETTLEMENT_HOURS) > 0) add("warn", `SETTLEMENT_HOURS is ${env.SETTLEMENT_HOURS}: that was Flutterwave\u2019s next-day settlement. EscrowPay holds the money at the bank already, so delete it (or set 0) and sellers are paid as soon as the buyer accepts.`);
-    if (env.PROCESSING_PERCENT && Number(env.PROCESSING_PERCENT) < 1.5) add("warn", `PROCESSING_PERCENT is ${env.PROCESSING_PERCENT}, below EscrowPay\u2019s 1.5%. Delete it to use 1.5.`);
   }
   if (String(env.RESEND_API_KEY || "").trim()) {
     const from = String(env.EMAIL_FROM || "").trim();
@@ -37684,7 +37713,12 @@ function settingsCheck(ctx) {
     if (!env.MAKE_WEBHOOK_URL && !env.KUDISMS_API_KEY) add("warn", "Neither KUDISMS_API_KEY nor MAKE_WEBHOOK_URL is set, so no SMS are sent.");
     if (!env.MAKE_WEBHOOK_URL && !env.RESEND_API_KEY) add("warn", "Neither RESEND_API_KEY nor MAKE_WEBHOOK_URL is set, so no emails are sent.");
   }
-  if (env.FEE_CAP_NAIRA && Number(env.FEE_CAP_NAIRA) < 15e3) add("warn", `FEE_CAP_NAIRA is set to ${env.FEE_CAP_NAIRA}, so the TrustGap fee stops there instead of the new \u20A615,000. Delete it (or set 15000) under Settings \u2192 Variables.`);
+  for (const [k, want] of [["FEE_PERCENT", "4"], ["FEE_MIN_NAIRA", "1000"], ["FEE_CAP_NAIRA", "30000"], ["FEE_TIER_NAIRA", ""], ["FEE_PERCENT_ABOVE", ""]]) {
+    if (env[k] !== void 0 && String(env[k]).trim() !== want) add("warn", `${k} is set to ${env[k]}, which changes the TrustGap fee (4% of the item, at least \u20A61,000, at most \u20A630,000). Delete it under Settings \u2192 Variables.`);
+  }
+  for (const k of ["PROCESSING_PERCENT", "PROCESSING_CAP_NAIRA", "PAYOUT_FEE_NAIRA"]) {
+    if (env[k] !== void 0) add("warn", `${k} is no longer used: the payment partner\u2019s charges now come out of the TrustGap fee. You can delete it under Settings \u2192 Variables.`);
+  }
   if (env.MAX_DEAL_NAIRA && Number(env.MAX_DEAL_NAIRA) < 1e6) add("warn", `MAX_DEAL_NAIRA is set to ${env.MAX_DEAL_NAIRA}, below the new \u20A61,000,000. Delete it (or set 1000000) under Settings \u2192 Variables.`);
   if (!config.adminAlertPhone) add("warn", "ADMIN_ALERT_PHONE isn\u2019t set, so the admin login is a password only. Set it to your phone number and the admin login will also need a code texted to you.");
   else if (String(env.ADMIN_RECOVERY_CODE || "").trim().length < 12) add("warn", "Add a secret ADMIN_RECOVERY_CODE (at least 12 characters, kept somewhere safe offline). It lets you log in to admin if the SMS code can\u2019t reach you.");
@@ -38003,8 +38037,8 @@ var LEDGER_SEGMENTS = {
   out: { label: "Paid out", note: "Seller payouts and buyer refunds", kinds: ["seller_payout", "buyer_refund"] },
   revenue: { label: "TrustGap revenue", note: "TrustGap fees, delivery margin, dispute fees", kinds: ["platform_fee", "delivery_margin", "dispute_fee"] },
   costs: { label: "Costs", note: "Courier (delivery and returns), payment processing and identity checks", kinds: ["delivery_cost", "return_cost", "processing_fee", "id_check"] },
-  giveaways: { label: "Giveaways", note: "TrustGap fees waived: free deals from referrals and early-access codes", kinds: ["fee_waived"] },
-  other: { label: "Other", note: "Kept from dispute decisions, and seller debts recovered", kinds: ["platform_retained", "debt_recovered"] },
+  giveaways: { label: "Giveaways", note: "TrustGap fee discounts: referral half-fee deals and early-access codes", kinds: ["fee_waived"] },
+  other: { label: "Other", note: "Kept from dispute decisions, refund transfer fees, and seller debts recovered", kinds: ["platform_retained", "debt_recovered", "refund_fee"] },
   problems: { label: "Needs attention", note: "Failed, held or owed entries", kinds: [] }
 };
 function adminRoutes(r) {
@@ -38373,7 +38407,7 @@ var MANUAL = {
 <p>Buyers can pay by bank transfer: their tracking page shows an account number for that order only, for the exact amount, valid for 30 minutes. The order moves to Paid only when our payment partner confirms the money, never because a buyer sends a screenshot or an alert. If a buyer says they paid, ask them to tap \u201CI\u2019ve sent the money\u201D on their tracking page.</p>
 <p>If a buyer sends the wrong amount, or pays an order that was already paid, the order shows <strong>\u{1F4B0} Payment to check</strong> (Admin \u2192 Orders \u2192 payments to check), and the buyer is told not to send more. The Customer Relations Admin and the admin get an SMS. On the order:</p>
 <ul><li><strong>Too much:</strong> Accept. The order is paid and the extra goes back to the buyer.</li>
-<li><strong>Too little:</strong> Refund in full. The buyer can then pay the right amount to a new account number. (A short payment can\u2019t be accepted.)</li>
+<li><strong>Too little:</strong> Refund it (minus the \u20A640/\u20A670 transfer fee). The buyer can then pay the right amount to a new account number. (A short payment can\u2019t be accepted.)</li>
 <li><strong>Paid twice:</strong> Refund the extra payment.</li></ul>
 <p>Refunds are sent straight away: back to the account the buyer paid from, or to their refund account.</p>`
     },
@@ -38382,17 +38416,18 @@ var MANUAL = {
       title: "Fees and the early-access code",
       html: `
 <ul>
-<li><strong>TrustGap fee:</strong> 1.5% of the item price, minimum \u20A6100, maximum \u20A63,000.</li>
-<li><strong>Payment processing:</strong> our payment partner\u2019s charge passed on at cost: 1.5% plus \u20A6220 (\u20A6150 when the money comes in, \u20A670 for the payout).</li>
-<li><strong>Delivery:</strong> the courier\u2019s price for the route and weight, shown before the link is sent.</li>
+<li><strong>TrustGap fee:</strong> 4% of the item price, at least \u20A61,000, at most \u20A630,000. That is the only fee; nothing else is added on top. If anyone asks what it covers, just state the fee: we don\u2019t break it down.</li>
+<li>EscrowPay\u2019s charges are paid by TrustGap out of that fee. The Ledger records them under <em>Costs</em> (payment processing).</li>
+<li><strong>Refunds:</strong> every refund, whoever is at fault, is sent minus the bank transfer fee: \u20A640, or \u20A670 when the refund is above \u20A650,000. The buyer is told the amount they will receive. The Ledger shows it as \u201CRefund transfer fee\u201D.</li>
+<li><strong>Delivery:</strong> the courier\u2019s price for the route and weight plus TrustGap\u2019s handling margin (15%, at least \u20A6500, at most \u20A62,000), shown before the link is sent.</li>
 <li><strong>Minimum price:</strong> the item price must be at least twice the delivery fee for that route, so if a buyer refuses a correct item, what they paid covers both delivery trips. Sellers see the minimum on the create-link screen.</li>
 <li>For each of delivery and fees, the seller chooses who pays: the buyer, the seller, or half each. The buyer sees it all before paying.</li>
 </ul>
 <h3>Early-access code EARLYGAP</h3>
 <ul>
-<li>Removes the TrustGap fee (never the processing or delivery) from one deal.</li>
-<li>A seller can use it on one link; a buyer on one order (it removes the buyer\u2019s share of the fee only).</li>
-<li>It doesn\u2019t work if the seller pays the fee, or the link already has no TrustGap fee. It ends on 31 January 2027 or after 1,000 uses.</li>
+<li>Takes 50% off the TrustGap fee (never the delivery) on one deal.</li>
+<li>A seller can use it on one link; a buyer on one order (it halves the buyer\u2019s share of the fee only).</li>
+<li>It doesn\u2019t work if the seller pays the fee, or the link already has a reduced TrustGap fee. It ends on 31 January 2027 or after 1,000 uses.</li>
 </ul>`
     },
     {
@@ -38417,7 +38452,7 @@ var MANUAL = {
 <h3>How disputes are decided (by the admin, or by you with a \u201CDecide a dispute\u201D task)</h3>
 <table>
 <tr><th>Finding</th><th>Usual outcome</th></tr>
-<tr><td>Seller at fault (wrong, fake, damaged, not as described, didn\u2019t ship)</td><td>Full refund to the buyer. The seller is charged both delivery trips, added to what they owe.</td></tr>
+<tr><td>Seller at fault (wrong, fake, damaged, not as described, didn\u2019t ship)</td><td>Full refund to the buyer (minus the \u20A640/\u20A670 transfer fee). The seller is charged both delivery trips, added to what they owe.</td></tr>
 <tr><td>Buyer refused a correct item, or changed their mind</td><td>Refund minus twice the delivery fee (the buyer accepted this in step 1).</td></tr>
 <tr><td>Claim not supported</td><td>The seller is paid as normal.</td></tr>
 </table>
@@ -38540,8 +38575,8 @@ var MANUAL = {
 <dd>No. Tubalcain Ads Enterprise is the registered business that runs TrustGap; Flutterwave shows the registered name. Only pay through the TrustGap link the seller sent.</dd>
 <dt>\u201CI\u2019ve paid. Where is my item?\u201D</dt>
 <dd>Check the order. If Paid: the seller has until the ship-by time to hand it to the courier, or the case comes to TrustGap. If Shipping: give the courier status.</dd>
-<dt>\u201CHow do free deals / invites work?\u201D</dt>
-<dd>Each seller has an invite link in Settings (it also pops up on their dashboard after they log in). A seller who joins with it gets their first 2 deals with no TrustGap fee. The inviter gets a free deal when that seller completes their first protected deal (item \u20A610,000 or more, no dispute). Free deals are used on the next link automatically (they can untick it), remove only the TrustGap fee, and expire after 90 days. Rewards are blocked for the same person (same bank account, identity or phone). After 5 successful invites a seller becomes a TrustGap Ambassador, and buyers see the badge.</dd>
+<dt>\u201CHow do invites and half-fee deals work?\u201D</dt>
+<dd>Each seller has an invite link in Settings (it also pops up on their dashboard after they log in). A seller who joins with it gets 50% off the TrustGap fee on their first 2 deals (\u201Chalf-fee deals\u201D). The inviter gets a half-fee deal when that seller completes their first protected deal (item \u20A610,000 or more, no dispute). Half-fee deals are used on the next link automatically (they can untick it), take 50% off the TrustGap fee (never the delivery), can\u2019t be combined with the early-access code, and expire after 90 days. Rewards are blocked for the same person (same bank account, identity or phone). After 5 successful invites a seller becomes a TrustGap Ambassador, and buyers see the badge.</dd>
 <dt>\u201CWhen will my item arrive?\u201D</dt>
 <dd>The estimated delivery date is on their tracking page (and in their SMS). It comes from Fez\u2019s timelines: within the same state 1\u20132 days after pickup (up to 3 for remote areas), to another state 3\u20137 working days. It\u2019s an estimate, not a promise; during the festive season deliveries can take a little longer. If it\u2019s past the latest date, check the order with Fez and tell the admin.</dd>
 <dt>\u201CI didn\u2019t get / lost the Fez delivery code.\u201D</dt>

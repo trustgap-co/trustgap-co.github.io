@@ -15,21 +15,46 @@ export function formatNaira(kobo) {
   });
 }
 
-// TrustGap's own fee: `percent` of the item price up to `tierKobo`, `percentAbove` on the rest, with a
-// minimum and a cap (maxKobo 0 = no cap; tierKobo 0 = one rate for the whole price).
+// The TrustGap fee: one percentage of the item price, with a minimum and a maximum (maxKobo 0 = no cap),
+// in whole naira. TrustGap pays its payment partner's charges out of it. (`tierKobo` and `percentAbove`
+// allow a lower rate above a price; unset, one rate applies to the whole price.)
 export function platformFee(itemPriceKobo, fee) {
   const tier = fee.tierKobo || Infinity;
   const above = Math.max(0, itemPriceKobo - tier);
   const raw = ((itemPriceKobo - above) * fee.percent + above * (fee.percentAbove ?? fee.percent)) / 100;
-  const pf = Math.max(fee.minKobo, Math.round(raw));
+  const pf = Math.max(fee.minKobo, Math.round(raw / 100) * 100);
   return fee.maxKobo ? Math.min(fee.maxKobo, pf) : pf;
 }
 
+// The early-access code: half the TrustGap fee, in whole naira.
+export const halfFee = (feeKobo) => Math.round(feeKobo / 200) * 100;
+
+// What the payment partner keeps from a payment (an estimate for the ledger; customers never see it):
+// a percentage of the payment (a lower one above tierKobo, at most capKobo), a fixed charge per
+// payment, and the payout fee for sending the seller's money (smaller up to payoutTierKobo).
+export function processingCost(paymentKobo, payoutKobo, pc) {
+  const tier = pc.tierKobo || Infinity;
+  let pct = (Math.min(paymentKobo, tier) * pc.percent + Math.max(0, paymentKobo - tier) * (pc.percentAbove ?? pc.percent)) / 100;
+  if (pc.capKobo) pct = Math.min(pct, pc.capKobo);
+  const payout = payoutKobo > 0 ? (pc.payoutTierKobo && payoutKobo > pc.payoutTierKobo ? pc.payoutLargeKobo : pc.payoutSmallKobo) : 0;
+  return Math.round(pct) + (pc.fixedKobo || 0) + (payout || 0);
+}
+
+// What comes off every refund: the payment partner's fee for sending it (₦40 up to ₦50,000, ₦70 above).
+export function refundFee(amountKobo, rf) {
+  if (!(amountKobo > 0) || !rf) return 0;
+  const fee = rf.tierKobo && amountKobo > rf.tierKobo ? rf.largeKobo : rf.smallKobo;
+  return Math.min(fee || 0, amountKobo);
+}
+
 // What TrustGap charges for delivery: the courier's price plus the handling margin, in whole naira.
+// The courier's cost plus TrustGap's handling margin: a percentage, at least minKobo, at most capKobo.
 export function deliveryPrice(courierKobo, margin) {
-  if (!margin?.percent) return courierKobo;
-  const m = Math.round((courierKobo * margin.percent) / 100);
-  return Math.ceil((courierKobo + (margin.capKobo ? Math.min(m, margin.capKobo) : m)) / 100) * 100;
+  if (!margin?.percent && !margin?.minKobo) return courierKobo;
+  let m = Math.round((courierKobo * (margin.percent || 0)) / 100);
+  if (margin.capKobo) m = Math.min(m, margin.capKobo);
+  if (margin.minKobo) m = Math.max(m, margin.minKobo);
+  return Math.ceil((courierKobo + m) / 100) * 100;
 }
 
 // The dispute fee for an item: a percentage of its price, between a minimum and a maximum.
@@ -38,24 +63,8 @@ export function disputeFee(itemPriceKobo, d) {
   return Math.min(d.maxKobo, Math.max(d.minKobo, Math.round((itemPriceKobo * d.percent) / 100 / 100) * 100));
 }
 
-const ceilNaira = (kobo) => Math.ceil(kobo / 100) * 100;
-
-// "Payment processing": what Flutterwave takes, passed on at cost. Flutterwave charges a percentage
-// of everything collected (including this processing line itself) plus a flat fee when the seller
-// is paid out, so the amount is grossed up and rounded up to the next naira. `buyerShare` is the
-// fraction of the fees the buyer pays (1, 0.5 or 0), because that changes how much is collected.
-// Flutterwave caps its percentage at capKobo per payment (0 = no cap). When the grossed-up amount
-// reaches the cap, the cap plus the payout fee is exactly what Flutterwave takes.
-export function processingFee({ itemPrice, buyerDelivery, platform, buyerShare }, processing) {
-  const r = processing.percent / 100;
-  // A 50/50 split rounds the buyer's half of each fee up to whole naira, so up to ₦2 more can be
-  // collected than buyerShare × fees; Flutterwave's percentage applies to that too.
-  const roundingAllowance = buyerShare === 0.5 ? 200 : 0;
-  const pr = (r * (itemPrice + buyerDelivery + buyerShare * platform + roundingAllowance) + processing.payoutFeeKobo) / (1 - r * buyerShare);
-  return ceilNaira(processing.capKobo ? Math.min(pr, processing.capKobo + processing.payoutFeeKobo) : pr);
-}
-
-// Who pays what, from fixed amounts. Invariant: buyerTotal - sellerPayout = delivery + platform + processing.
+// Who pays what, from fixed amounts. Invariant: buyerTotal - sellerPayout = delivery + platform + processing
+// (processing is 0 on deals made since the one-fee change).
 // deliveryPayer and feePayer are each 'buyer', 'seller' or 'split'. A split gives the buyer half,
 // rounded up to whole naira (no kobo on screen); the seller's half is the rest.
 export const buyerPart = (payer, amount) => (payer === 'buyer' ? amount : payer === 'split' ? Math.ceil(amount / 200) * 100 : 0);
@@ -81,11 +90,8 @@ export function splitCharges({ itemPrice, deliveryFee, deliveryPayer, feePayer, 
   };
 }
 
-// Prices a new deal with the current fee settings.
-export function quote({ itemPrice, deliveryFee, deliveryPayer, feePayer }, fee, processing) {
-  const buyerShare = feePayer === 'buyer' ? 1 : feePayer === 'split' ? 0.5 : 0;
-  const buyerDelivery = buyerPart(deliveryPayer, deliveryFee);
-  const pf = platformFee(itemPrice, fee);
-  const pr = processingFee({ itemPrice, buyerDelivery, platform: pf, buyerShare }, processing);
-  return splitCharges({ itemPrice, deliveryFee, deliveryPayer, feePayer, platformFee: pf, processingFee: pr });
+// Prices a new deal with the current fee settings. Deals made before the one-fee change also carry a
+// separate processing amount; new ones have processingFee 0.
+export function quote({ itemPrice, deliveryFee, deliveryPayer, feePayer }, fee) {
+  return splitCharges({ itemPrice, deliveryFee, deliveryPayer, feePayer, platformFee: platformFee(itemPrice, fee), processingFee: 0 });
 }

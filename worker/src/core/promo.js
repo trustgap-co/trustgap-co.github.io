@@ -1,9 +1,8 @@
-// The early-access code. It takes the TrustGap fee (1.5%) off a deal, and never more: Flutterwave's
-// processing and the courier are still paid in full, so the most TrustGap gives away is its own fee.
-//  - Seller: entered when creating a link. The link has no TrustGap fee at all (whoever was going
-//    to pay it, buyer, seller or both, pays nothing). Once per seller account.
-//  - Buyer: entered on step 1 of a link. Removes the buyer's share of the fee from their total.
-//    Once per buyer phone number. If the seller pays the whole fee, there's nothing to remove.
+// The early-access code: 50% off the TrustGap fee for early-access members.
+//  - Seller: entered when creating a link. The link's TrustGap fee is halved (whoever pays it, buyer,
+//    seller or both, pays half). Once per seller account.
+//  - Buyer: entered on step 1 of a link. Halves the buyer's share of the fee. Once per buyer phone
+//    number. If the seller pays the whole fee, there's nothing to reduce.
 import { first } from '../lib/db.js';
 import { UserError } from './common.js';
 

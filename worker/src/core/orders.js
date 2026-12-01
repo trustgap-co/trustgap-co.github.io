@@ -1,6 +1,6 @@
 import { first, all, run, insert, update, stmt } from '../lib/db.js';
 import { randomToken, humanRef, randomDigits, encrypt, decrypt, safeEqual, signLink } from '../lib/crypto.js';
-import { nairaToKobo, formatNaira, buyerPart } from '../lib/money.js';
+import { nairaToKobo, formatNaira, buyerPart, halfFee, refundFee, processingCost } from '../lib/money.js';
 import { namesMatch } from '../lib/names.js';
 import { snapshotTerms } from '../lib/terms.js';
 import { refreshDeal, dealPhotoHashes } from './deals.js';
@@ -44,6 +44,21 @@ import { verifiedBuyer } from './buyers.js';
 export const fakePaymentRealCourier = (ctx) => ctx.payments.name === 'mock' && Boolean(ctx.logistics.live);
 export const FAKE_PAYMENT_REAL_COURIER = 'Payments are simulated (test mode) but Fez is live, so booking would send a real rider for an unpaid order. Use Fez sandbox for testing, or switch to real payments.';
 
+// Every refund has the payment partner's fee for sending it taken off (₦40, or ₦70 above ₦50,000; the
+// buyer accepts this before paying). Returns the ledger rows: the refund sent, and the fee kept.
+export function refundRows(ctx, orderId, amount, notBefore) {
+  const fee = refundFee(amount, ctx.config.refundFee);
+  return [
+    ...(amount - fee > 0 ? [ledgerRow(ctx, orderId, 'buyer_refund', amount - fee, 'buyer', 'pending', notBefore)] : []),
+    ...(fee > 0 ? [ledgerRow(ctx, orderId, 'refund_fee', fee, 'buyer', 'success')] : []),
+  ];
+}
+export const refundAfterFee = (ctx, amount) => amount - refundFee(amount, ctx.config.refundFee);
+const feeNote = (ctx, amount) => {
+  const fee = refundFee(amount, ctx.config.refundFee);
+  return fee ? ` (${formatNaira(amount - fee)} after the ${formatNaira(fee)} transfer fee)` : '';
+};
+
 export async function startCheckout(ctx, deal, promoInput, { acknowledged = false, termsAccepted = false } = {}) {
   deal = await refreshDeal(ctx, deal);
   if (deal.status !== 'open') throw new UserError('This link is no longer available.', 410);
@@ -57,13 +72,13 @@ export async function startCheckout(ctx, deal, promoInput, { acknowledged = fals
   return { checkout_id: id, terms_hash: hash, total: JSON.parse(json).money.buyer_total, promo };
 }
 
-// A buyer's early-access code removes their share of the TrustGap fee on this deal.
+// A buyer's early-access code takes 50% off their share of the TrustGap fee on this deal.
 async function buyerPromo(ctx, deal, input) {
   const code = await checkPromo(ctx, input);
   if (!code) return null;
-  if (deal.promo_code) throw new UserError('This link already has no TrustGap fee. Keep your code for another deal.');
-  const discount = buyerPart(deal.fee_payer, deal.platform_fee);
-  if (!discount) throw new UserError('The seller pays the TrustGap fee on this deal, so your code has nothing to remove. Keep it for another deal.');
+  if (deal.promo_code) throw new UserError('This link already has a reduced TrustGap fee. Keep your code for another deal.');
+  const discount = halfFee(buyerPart(deal.fee_payer, deal.platform_fee));
+  if (!discount) throw new UserError('The seller pays the TrustGap fee on this deal, so your code has nothing to reduce. Keep it for another deal.');
   return { code, discount };
 }
 
@@ -260,7 +275,7 @@ export async function markPaid(ctx, order, v, actor, { txRef = null, extra = 0, 
         h.insert('ledger', ledgerRow(ctx, order.id, 'collected', v.amount, 'buyer', 'success')),
         h.event(actor, 'payment_received', { amount: v.amount }),
         ...(txRef ? [h.sql("UPDATE transfer_accounts SET status = 'paid' WHERE tx_ref = ?", txRef)] : []),
-        ...(extra > 0 ? [h.insert('ledger', ledgerRow(ctx, order.id, 'buyer_refund', extra, 'buyer', 'pending', iso(settlesAt(ctx, now))))] : []),
+        ...(extra > 0 ? refundRows(ctx, order.id, extra, iso(settlesAt(ctx, now))).map((r) => h.insert('ledger', r)) : []),
       ],
     );
   } catch (err) {
@@ -272,7 +287,7 @@ export async function markPaid(ctx, order, v, actor, { txRef = null, extra = 0, 
   if (extra > 0) {
     await sendPendingTransfers(ctx, order.id);
     await ctx.notify.send({ orderId: order.id, event: 'overpayment_refund', phone: order.buyer_phone,
-      sms: `TrustGap: you paid ${formatNaira(extra)} more than order ${order.ref} costs. The extra is being refunded to your ${order.refund_bank_name} account ending ${order.refund_account_last4}.` });
+      sms: `TrustGap: you paid ${formatNaira(extra)} more than order ${order.ref} costs. The extra${feeNote(ctx, extra)} is being refunded to your ${order.refund_bank_name} account ending ${order.refund_account_last4}.` });
   }
 
   const seller = await getSeller(ctx, deal.seller_id);
@@ -308,7 +323,7 @@ async function refundDuplicate(ctx, order, v, actor) {
     { status: 'duplicate_refunded', provider_tx_id: v.providerTxId, paid_at: iso(now), closed_at: iso(now) },
     (h) => [
       h.insert('ledger', ledgerRow(ctx, order.id, 'collected', v.amount, 'buyer', 'success')),
-      h.insert('ledger', ledgerRow(ctx, order.id, 'buyer_refund', v.amount, 'buyer', 'pending', settles)),
+      ...refundRows(ctx, order.id, v.amount, settles).map((r) => h.insert('ledger', r)),
       h.event(actor, 'duplicate_payment_refunded'),
     ],
   );
@@ -319,7 +334,7 @@ async function refundDuplicate(ctx, order, v, actor) {
       event: 'duplicate_refund',
       phone: order.buyer_phone,
       email: order.buyer_email,
-      sms: `TrustGap: this deal had already been paid for, so your payment of ${formatNaira(v.amount)} is being refunded in full to your ${order.refund_bank_name} account ending ${order.refund_account_last4}.`,
+      sms: `TrustGap: this deal had already been paid for, so your payment of ${formatNaira(v.amount)} is being refunded${feeNote(ctx, v.amount)} to your ${order.refund_bank_name} account ending ${order.refund_account_last4}.`,
     });
   }
   return getOrder(ctx, order.id);
@@ -679,7 +694,7 @@ export async function resolveDispute(ctx, disputeId, input, { by = 'admin' } = {
     if (res.meta.changes !== 1) throw new UserError('This dispute was already decided.');
     await logEvent(ctx, order.id, by, 'dispute_decided_after_return', { buyerRefund: decision.buyerRefund, sellerPayout: decision.sellerPayout, sellerCharge: decision.sellerCharge, fault, disputeFee: decision.disputeFee, note });
     const seller = await getSeller(ctx, order.seller_id);
-    const sms = `TrustGap decision on ${order.ref}. ${decisionSummary(decision)} The refund is sent once the seller has the item back.`;
+    const sms = `TrustGap decision on ${order.ref}. ${decisionSummary({ ...decision, refundFeeKobo: refundFee(decision.buyerRefund, ctx.config.refundFee) })} The refund is sent once the seller has the item back.`;
     await ctx.notify.send({ orderId: order.id, event: 'dispute_decided', phone: order.buyer_phone, email: order.buyer_email, sms });
     await ctx.notify.send({ orderId: order.id, event: 'dispute_decided', phone: seller.phone, email: seller.email, sms });
     await alertDecision(ctx, order, dispute, { by, summary: decisionSummary(decision) });
@@ -719,8 +734,8 @@ export function applyDisputeFee(fee, fault, { buyerRefund, sellerPayout, sellerC
   return { sellerPayout: sellerPayout - taken, sellerCharge: sellerCharge + fee - taken, disputeFee: fee, feeTaken: taken };
 }
 
-const decisionSummary = ({ buyerRefund, sellerPayout, sellerCharge, note, fault, disputeFee: dFee }) =>
-  `Refund to buyer: ${formatNaira(buyerRefund)}. Paid to seller: ${formatNaira(sellerPayout)}.${
+const decisionSummary = ({ buyerRefund, sellerPayout, sellerCharge, note, fault, disputeFee: dFee, refundFeeKobo = 0 }) =>
+  `Refund to buyer: ${formatNaira(buyerRefund)}${refundFeeKobo ? ` (${formatNaira(buyerRefund - refundFeeKobo)} after the ${formatNaira(refundFeeKobo)} transfer fee)` : ''}. Paid to seller: ${formatNaira(sellerPayout)}.${
     sellerCharge > 0 ? ` Charged to seller: ${formatNaira(sellerCharge)}.` : ''
   }${dFee ? ` At fault: the ${fault}, who pays the ${formatNaira(dFee)} dispute fee (included above).` : ''} Reason: ${note}`;
 
@@ -741,7 +756,7 @@ async function settleDispute(ctx, order, dispute, { buyerRefund, sellerPayout, s
       ),
       h.sql('UPDATE sellers SET amount_owed = amount_owed + ? WHERE id = ?', sellerCharge, order.seller_id),
       h.sql("UPDATE ledger SET status = 'success' WHERE order_id = ? AND kind IN ('delivery_cost', 'delivery_margin')", order.id),
-      ...(buyerRefund > 0 ? [h.insert('ledger', ledgerRow(ctx, order.id, 'buyer_refund', buyerRefund, 'buyer', 'pending', settles))] : []),
+      ...(buyerRefund > 0 ? refundRows(ctx, order.id, buyerRefund, settles).map((r) => h.insert('ledger', r)) : []),
       ...(sellerPayout > 0 ? [h.insert('ledger', ledgerRow(ctx, order.id, 'seller_payout', sellerPayout, 'seller', 'pending', settles))] : []),
       ...(retained > 0 ? [h.insert('ledger', ledgerRow(ctx, order.id, 'platform_retained', retained, 'trustgap', 'success'))] : []),
       // The dispute fee: kept from the held money now, or added to the seller's debt (status 'owed').
@@ -754,7 +769,7 @@ async function settleDispute(ctx, order, dispute, { buyerRefund, sellerPayout, s
   await sendPendingTransfers(ctx, order.id);
 
   const seller = await getSeller(ctx, order.seller_id);
-  const summary = decisionSummary({ buyerRefund, sellerPayout, sellerCharge, note, fault, disputeFee: dFee });
+  const summary = decisionSummary({ buyerRefund, sellerPayout, sellerCharge, note, fault, disputeFee: dFee, refundFeeKobo: refundFee(buyerRefund, ctx.config.refundFee) });
   await ctx.notify.send({ orderId: order.id, event: 'dispute_resolved', phone: order.buyer_phone, email: order.buyer_email, sms: `TrustGap decision on ${order.ref}. ${summary}` });
   await ctx.notify.send({ orderId: order.id, event: 'dispute_resolved', phone: seller.phone, email: seller.email, sms: `TrustGap decision on ${order.ref}. ${summary}` });
 }
@@ -779,8 +794,10 @@ export async function releaseToSeller(ctx, order, reason) {
           h.insert('ledger', ledgerRow(ctx, order.id, 'debt_recovered', recovered, 'seller', 'success')),
         ]
       : []),
-    h.insert('ledger', ledgerRow(ctx, order.id, 'platform_fee', order.platform_fee, 'trustgap', 'success')),
-    h.insert('ledger', ledgerRow(ctx, order.id, 'processing_fee', order.processing_fee, ctx.payments.name === 'mock' ? 'flutterwave' : ctx.payments.name, 'success')),
+    // The TrustGap fee collected (on links made before the one-fee change, its separate processing line
+    // too), and what the payment partner kept from it, as a cost.
+    h.insert('ledger', ledgerRow(ctx, order.id, 'platform_fee', order.platform_fee + order.processing_fee, 'trustgap', 'success')),
+    h.insert('ledger', ledgerRow(ctx, order.id, 'processing_fee', processingCost(order.amount, payout, ctx.config.processing), ctx.payments.name === 'mock' ? 'flutterwave' : ctx.payments.name, 'success')),
     ...(payout > 0 ? [h.insert('ledger', ledgerRow(ctx, order.id, 'seller_payout', payout, 'seller', 'pending', iso(settles)))] : []),
     ...waived.map(([amount, why]) => h.insert('ledger', ledgerRow(ctx, order.id, 'fee_waived', amount, why, 'info'))),
     h.event(reason === 'buyer_confirmed' ? 'buyer' : 'system', reason),

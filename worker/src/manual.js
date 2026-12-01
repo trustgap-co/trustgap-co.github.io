@@ -90,7 +90,7 @@ export const MANUAL = {
 <p>Buyers can pay by bank transfer: their tracking page shows an account number for that order only, for the exact amount, valid for 30 minutes. The order moves to Paid only when our payment partner confirms the money, never because a buyer sends a screenshot or an alert. If a buyer says they paid, ask them to tap “I’ve sent the money” on their tracking page.</p>
 <p>If a buyer sends the wrong amount, or pays an order that was already paid, the order shows <strong>💰 Payment to check</strong> (Admin → Orders → payments to check), and the buyer is told not to send more. The Customer Relations Admin and the admin get an SMS. On the order:</p>
 <ul><li><strong>Too much:</strong> Accept. The order is paid and the extra goes back to the buyer.</li>
-<li><strong>Too little:</strong> Refund in full. The buyer can then pay the right amount to a new account number. (A short payment can’t be accepted.)</li>
+<li><strong>Too little:</strong> Refund it (minus the ₦40/₦70 transfer fee). The buyer can then pay the right amount to a new account number. (A short payment can’t be accepted.)</li>
 <li><strong>Paid twice:</strong> Refund the extra payment.</li></ul>
 <p>Refunds are sent straight away: back to the account the buyer paid from, or to their refund account.</p>`,
     },
@@ -99,17 +99,18 @@ export const MANUAL = {
       title: 'Fees and the early-access code',
       html: `
 <ul>
-<li><strong>TrustGap fee:</strong> 1.5% of the item price, minimum ₦100, maximum ₦3,000.</li>
-<li><strong>Payment processing:</strong> our payment partner’s charge passed on at cost: 1.5% plus ₦220 (₦150 when the money comes in, ₦70 for the payout).</li>
-<li><strong>Delivery:</strong> the courier’s price for the route and weight, shown before the link is sent.</li>
+<li><strong>TrustGap fee:</strong> 4% of the item price, at least ₦1,000, at most ₦30,000. That is the only fee; nothing else is added on top. If anyone asks what it covers, just state the fee: we don’t break it down.</li>
+<li>EscrowPay’s charges are paid by TrustGap out of that fee. The Ledger records them under <em>Costs</em> (payment processing).</li>
+<li><strong>Refunds:</strong> every refund, whoever is at fault, is sent minus the bank transfer fee: ₦40, or ₦70 when the refund is above ₦50,000. The buyer is told the amount they will receive. The Ledger shows it as “Refund transfer fee”.</li>
+<li><strong>Delivery:</strong> the courier’s price for the route and weight plus TrustGap’s handling margin (15%, at least ₦500, at most ₦2,000), shown before the link is sent.</li>
 <li><strong>Minimum price:</strong> the item price must be at least twice the delivery fee for that route, so if a buyer refuses a correct item, what they paid covers both delivery trips. Sellers see the minimum on the create-link screen.</li>
 <li>For each of delivery and fees, the seller chooses who pays: the buyer, the seller, or half each. The buyer sees it all before paying.</li>
 </ul>
 <h3>Early-access code EARLYGAP</h3>
 <ul>
-<li>Removes the TrustGap fee (never the processing or delivery) from one deal.</li>
-<li>A seller can use it on one link; a buyer on one order (it removes the buyer’s share of the fee only).</li>
-<li>It doesn’t work if the seller pays the fee, or the link already has no TrustGap fee. It ends on 31 January 2027 or after 1,000 uses.</li>
+<li>Takes 50% off the TrustGap fee (never the delivery) on one deal.</li>
+<li>A seller can use it on one link; a buyer on one order (it halves the buyer’s share of the fee only).</li>
+<li>It doesn’t work if the seller pays the fee, or the link already has a reduced TrustGap fee. It ends on 31 January 2027 or after 1,000 uses.</li>
 </ul>`,
     },
     {
@@ -134,7 +135,7 @@ export const MANUAL = {
 <h3>How disputes are decided (by the admin, or by you with a “Decide a dispute” task)</h3>
 <table>
 <tr><th>Finding</th><th>Usual outcome</th></tr>
-<tr><td>Seller at fault (wrong, fake, damaged, not as described, didn’t ship)</td><td>Full refund to the buyer. The seller is charged both delivery trips, added to what they owe.</td></tr>
+<tr><td>Seller at fault (wrong, fake, damaged, not as described, didn’t ship)</td><td>Full refund to the buyer (minus the ₦40/₦70 transfer fee). The seller is charged both delivery trips, added to what they owe.</td></tr>
 <tr><td>Buyer refused a correct item, or changed their mind</td><td>Refund minus twice the delivery fee (the buyer accepted this in step 1).</td></tr>
 <tr><td>Claim not supported</td><td>The seller is paid as normal.</td></tr>
 </table>
@@ -257,8 +258,8 @@ export const MANUAL = {
 <dd>No. Tubalcain Ads Enterprise is the registered business that runs TrustGap; Flutterwave shows the registered name. Only pay through the TrustGap link the seller sent.</dd>
 <dt>“I’ve paid. Where is my item?”</dt>
 <dd>Check the order. If Paid: the seller has until the ship-by time to hand it to the courier, or the case comes to TrustGap. If Shipping: give the courier status.</dd>
-<dt>“How do free deals / invites work?”</dt>
-<dd>Each seller has an invite link in Settings (it also pops up on their dashboard after they log in). A seller who joins with it gets their first 2 deals with no TrustGap fee. The inviter gets a free deal when that seller completes their first protected deal (item ₦10,000 or more, no dispute). Free deals are used on the next link automatically (they can untick it), remove only the TrustGap fee, and expire after 90 days. Rewards are blocked for the same person (same bank account, identity or phone). After 5 successful invites a seller becomes a TrustGap Ambassador, and buyers see the badge.</dd>
+<dt>“How do invites and half-fee deals work?”</dt>
+<dd>Each seller has an invite link in Settings (it also pops up on their dashboard after they log in). A seller who joins with it gets 50% off the TrustGap fee on their first 2 deals (“half-fee deals”). The inviter gets a half-fee deal when that seller completes their first protected deal (item ₦10,000 or more, no dispute). Half-fee deals are used on the next link automatically (they can untick it), take 50% off the TrustGap fee (never the delivery), can’t be combined with the early-access code, and expire after 90 days. Rewards are blocked for the same person (same bank account, identity or phone). After 5 successful invites a seller becomes a TrustGap Ambassador, and buyers see the badge.</dd>
 <dt>“When will my item arrive?”</dt>
 <dd>The estimated delivery date is on their tracking page (and in their SMS). It comes from Fez’s timelines: within the same state 1–2 days after pickup (up to 3 for remote areas), to another state 3–7 working days. It’s an estimate, not a promise; during the festive season deliveries can take a little longer. If it’s past the latest date, check the order with Fez and tell the admin.</dd>
 <dt>“I didn’t get / lost the Fez delivery code.”</dt>

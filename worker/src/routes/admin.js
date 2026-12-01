@@ -130,8 +130,8 @@ export const LEDGER_SEGMENTS = {
   out: { label: 'Paid out', note: 'Seller payouts and buyer refunds', kinds: ['seller_payout', 'buyer_refund'] },
   revenue: { label: 'TrustGap revenue', note: 'TrustGap fees, delivery margin, dispute fees', kinds: ['platform_fee', 'delivery_margin', 'dispute_fee'] },
   costs: { label: 'Costs', note: 'Courier (delivery and returns), payment processing and identity checks', kinds: ['delivery_cost', 'return_cost', 'processing_fee', 'id_check'] },
-  giveaways: { label: 'Giveaways', note: 'TrustGap fees waived: free deals from referrals and early-access codes', kinds: ['fee_waived'] },
-  other: { label: 'Other', note: 'Kept from dispute decisions, and seller debts recovered', kinds: ['platform_retained', 'debt_recovered'] },
+  giveaways: { label: 'Giveaways', note: 'TrustGap fee discounts: referral half-fee deals and early-access codes', kinds: ['fee_waived'] },
+  other: { label: 'Other', note: 'Kept from dispute decisions, refund transfer fees, and seller debts recovered', kinds: ['platform_retained', 'debt_recovered', 'refund_fee'] },
   problems: { label: 'Needs attention', note: 'Failed, held or owed entries', kinds: [] },
 };
 

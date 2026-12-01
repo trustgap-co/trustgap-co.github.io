@@ -1,13 +1,14 @@
 // Referrals: sellers invite sellers.
 //  - Every seller has a personal invite code (sellers.ref_code), shared as a sign-up link.
-//  - A seller who signs up with it gets REFERRAL_WELCOME_DEALS free deals (no TrustGap fee).
+//  - A seller who signs up with it gets REFERRAL_WELCOME_DEALS half-fee deals (50% off the TrustGap fee).
+//    (Stored and named "free deals" in the code and database; they are no longer free.)
 //  - The inviter gets REFERRAL_REWARD_DEALS free deal(s) once the new seller's first order of at least
 //    REFERRAL_MIN_ORDER_NAIRA (item price) completes with no dispute. Not for sign-ups alone, never for the same
 //    person (same phone, bank account or identity), at most REFERRAL_MONTHLY_CAP rewards a month.
 //  - Free deals expire after REFERRAL_CREDIT_DAYS; one is used up when a link with it is paid or still
 //    open (an expired or cancelled link gives it back).
 //  - REFERRAL_AMBASSADOR_AT successful invites earns the "TrustGap Ambassador" badge buyers see.
-// A free deal removes only TrustGap's own fee; payment processing and delivery are paid as usual.
+// A half-fee deal takes 50% off the TrustGap fee; delivery is paid as usual.
 import { first, all, run, insert } from '../lib/db.js';
 import { randomDigits } from '../lib/crypto.js';
 import { iso, addHours, getSeller, logEvent } from './common.js';
@@ -96,7 +97,7 @@ export async function rewardReferral(ctx, order) {
   await logEvent(ctx, order.id, 'system', 'referral_rewarded', { referrer: referrer.id });
   const total = await rewardedCount(ctx, referrer.id);
   await ctx.notify.send({ event: 'referral_rewarded', phone: referrer.phone,
-    sms: `TrustGap: ${referred.business_name}, who joined with your invite, just completed their first protected deal. You’ve earned ${cfg.rewardDeals === 1 ? 'a free deal' : `${cfg.rewardDeals} free deals`} (no TrustGap fee), used on your next link.${total === cfg.ambassadorAt ? ' You are now a TrustGap Ambassador: buyers see your badge.' : ''}` });
+    sms: `TrustGap: ${referred.business_name}, who joined with your invite, just completed their first protected deal. You’ve earned ${cfg.rewardDeals === 1 ? 'a half-fee deal' : `${cfg.rewardDeals} half-fee deals`} (50% off the TrustGap fee), used on your next link.${total === cfg.ambassadorAt ? ' You are now a TrustGap Ambassador: buyers see your badge.' : ''}` });
   return { referrer_id: referrer.id };
 }
 

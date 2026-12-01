@@ -29,21 +29,23 @@ export function loadConfig(env) {
     // Card checkout (Flutterwave or the simulator). EscrowPay takes bank transfers only.
     cardPayments: !escrowPay,
     requireSellerId: env.REQUIRE_SELLER_ID !== 'false',
-    // TrustGap fee: FEE_PERCENT of the price up to FEE_TIER_NAIRA, FEE_PERCENT_ABOVE on the rest,
-    // with a minimum and a cap (a cap of 0 means no cap). 1.5% to ₦200,000, then 1%, at most ₦15,000.
+    // The TrustGap fee: one percentage of the item price (FEE_PERCENT, 4%), at least FEE_MIN_NAIRA
+    // (₦1,000) and at most FEE_CAP_NAIRA (₦30,000; 0 = no cap). TrustGap pays its payment partner's
+    // charges out of it. FEE_TIER_NAIRA + FEE_PERCENT_ABOVE can set a lower rate above a price (unset: none).
     fee: {
-      percent: num(env.FEE_PERCENT, 1.5),
-      tierKobo: num(env.FEE_TIER_NAIRA, 200000) * 100,
-      percentAbove: num(env.FEE_PERCENT_ABOVE, 1),
-      minKobo: num(env.FEE_MIN_NAIRA, 100) * 100,
-      maxKobo: num(env.FEE_CAP_NAIRA, 15000) * 100,
+      percent: num(env.FEE_PERCENT, 4),
+      tierKobo: num(env.FEE_TIER_NAIRA, 0) * 100,
+      percentAbove: env.FEE_PERCENT_ABOVE ? Number(env.FEE_PERCENT_ABOVE) : null,
+      minKobo: num(env.FEE_MIN_NAIRA, 1000) * 100,
+      maxKobo: num(env.FEE_CAP_NAIRA, 30000) * 100,
     },
     // Delivery is TrustGap's own service, priced as the courier's cost plus a handling margin
-    // (DELIVERY_MARGIN_PERCENT, at most DELIVERY_MARGIN_CAP_NAIRA). Not added to your own riders'
-    // prices (LOGISTICS_PROVIDER=manual), which you set directly.
+    // (DELIVERY_MARGIN_PERCENT, at least DELIVERY_MARGIN_MIN_NAIRA, at most DELIVERY_MARGIN_CAP_NAIRA), for Fez
+    // and your own riders alike. Shown as one delivery fee; the ledger keeps cost and margin apart.
     deliveryMargin: {
       percent: num(env.DELIVERY_MARGIN_PERCENT, 15),
       capKobo: num(env.DELIVERY_MARGIN_CAP_NAIRA, 2000) * 100,
+      minKobo: num(env.DELIVERY_MARGIN_MIN_NAIRA, 500) * 100,
     },
     // Dispute fee, paid by whoever TrustGap finds at fault: DISPUTE_FEE_PERCENT of the item price,
     // between DISPUTE_FEE_MIN_NAIRA and DISPUTE_FEE_NAIRA. DISPUTE_FEE_NAIRA = 0 switches it off.
@@ -52,13 +54,18 @@ export function loadConfig(env) {
       percent: num(env.DISPUTE_FEE_PERCENT, 4),
       minKobo: num(env.DISPUTE_FEE_MIN_NAIRA, 1000) * 100,
     },
-    // Flutterwave: 2% capped at ₦2,000, plus a ₦57.79 transfer (₦53.75 + 7.5% VAT, worst case).
-    // EscrowPay: 1.5% (1.25% above ₦250,000, so 1.5% is the worst case) with no cap, plus ₦150 per
-    // transaction and ₦70 for the payout (₦40 up to ₦50,000): ₦220.
-    processing: {
-      percent: num(env.PROCESSING_PERCENT, escrowPay ? 1.5 : 2),
-      capKobo: num(env.PROCESSING_CAP_NAIRA, escrowPay ? 0 : 2000) * 100, // 0 = no cap
-      payoutFeeKobo: Math.round(num(env.PAYOUT_FEE_NAIRA, escrowPay ? 220 : 57.79) * 100),
+    // What the payment partner keeps, for the ledger's costs (customers never see it; it comes out of
+    // the TrustGap fee). EscrowPay: 1.5% of the payment (1.25% above ₦250,000), ₦150 per payment, and
+    // ₦40 for the payout (₦70 above ₦50,000). Flutterwave: 2% capped at ₦2,000, and ₦57.79 per transfer.
+    processing: escrowPay
+      ? { percent: 1.5, tierKobo: 250000_00, percentAbove: 1.25, capKobo: 0, fixedKobo: 15000, payoutSmallKobo: 4000, payoutLargeKobo: 7000, payoutTierKobo: 50000_00 }
+      : { percent: 2, tierKobo: 0, percentAbove: 2, capKobo: 200000, fixedKobo: 0, payoutSmallKobo: 5779, payoutLargeKobo: 5779, payoutTierKobo: 0 },
+    // Taken off every refund: what the payment partner charges to send it (REFUND_FEE_NAIRA ₦40 up to
+    // ₦50,000, REFUND_FEE_LARGE_NAIRA ₦70 above). The buyer accepts this before paying.
+    refundFee: {
+      smallKobo: Math.round(num(env.REFUND_FEE_NAIRA, 40) * 100),
+      largeKobo: Math.round(num(env.REFUND_FEE_LARGE_NAIRA, 70) * 100),
+      tierKobo: 50000_00,
     },
     // Flutterwave settles collections into the wallet T+1, so seller payouts wait this long after payment.
     // EscrowPay holds the buyer's money at the bank from the moment it arrives, so there is no wait.

@@ -16,10 +16,7 @@ export function settingsCheck(ctx) {
   if (ctx.payments.name === 'escrowpay') {
     if (config.testMode && !ctx.payments.isTest && !ctx.payments.blocked) add('danger', 'A live EscrowPay key is in use while TEST_MODE is true: pages say “no real money moves”, but it does. Set TEST_MODE = false, or use your test key (sk_test_…).');
     if (!env.ESCROWPAY_WEBHOOK_SECRET) add('warn', 'ESCROWPAY_WEBHOOK_SECRET isn’t set, so EscrowPay’s notifications are refused (payments, payouts and refunds are still checked by the timers every 5 minutes). Copy the signing secret from the EscrowPay dashboard → Webhooks.');
-    if (env.PROCESSING_CAP_NAIRA && Number(env.PROCESSING_CAP_NAIRA) > 0) add('warn', `PROCESSING_CAP_NAIRA is ${env.PROCESSING_CAP_NAIRA}: that was Flutterwave’s cap. EscrowPay has no cap, so delete it, or the processing line shown to customers can be less than EscrowPay charges.`);
-    if (env.PAYOUT_FEE_NAIRA && Number(env.PAYOUT_FEE_NAIRA) < 220) add('warn', `PAYOUT_FEE_NAIRA is ${env.PAYOUT_FEE_NAIRA}: that was Flutterwave’s transfer fee. EscrowPay charges ₦150 per transaction plus ₦70 per payout, so delete it (default 220).`);
     if (env.SETTLEMENT_HOURS && Number(env.SETTLEMENT_HOURS) > 0) add('warn', `SETTLEMENT_HOURS is ${env.SETTLEMENT_HOURS}: that was Flutterwave’s next-day settlement. EscrowPay holds the money at the bank already, so delete it (or set 0) and sellers are paid as soon as the buyer accepts.`);
-    if (env.PROCESSING_PERCENT && Number(env.PROCESSING_PERCENT) < 1.5) add('warn', `PROCESSING_PERCENT is ${env.PROCESSING_PERCENT}, below EscrowPay’s 1.5%. Delete it to use 1.5.`);
   }
   if (String(env.RESEND_API_KEY || '').trim()) {
     const from = String(env.EMAIL_FROM || '').trim();
@@ -37,7 +34,13 @@ export function settingsCheck(ctx) {
     if (!env.MAKE_WEBHOOK_URL && !env.RESEND_API_KEY) add('warn', 'Neither RESEND_API_KEY nor MAKE_WEBHOOK_URL is set, so no emails are sent.');
   }
   // Older settings typed into Cloudflare still win over the new defaults.
-  if (env.FEE_CAP_NAIRA && Number(env.FEE_CAP_NAIRA) < 15000) add('warn', `FEE_CAP_NAIRA is set to ${env.FEE_CAP_NAIRA}, so the TrustGap fee stops there instead of the new ₦15,000. Delete it (or set 15000) under Settings → Variables.`);
+  // The one-fee pricing (4%, at least ₦1,000, at most ₦30,000): old fee variables would override it.
+  for (const [k, want] of [['FEE_PERCENT', '4'], ['FEE_MIN_NAIRA', '1000'], ['FEE_CAP_NAIRA', '30000'], ['FEE_TIER_NAIRA', ''], ['FEE_PERCENT_ABOVE', '']]) {
+    if (env[k] !== undefined && String(env[k]).trim() !== want) add('warn', `${k} is set to ${env[k]}, which changes the TrustGap fee (4% of the item, at least ₦1,000, at most ₦30,000). Delete it under Settings → Variables.`);
+  }
+  for (const k of ['PROCESSING_PERCENT', 'PROCESSING_CAP_NAIRA', 'PAYOUT_FEE_NAIRA']) {
+    if (env[k] !== undefined) add('warn', `${k} is no longer used: the payment partner’s charges now come out of the TrustGap fee. You can delete it under Settings → Variables.`);
+  }
   if (env.MAX_DEAL_NAIRA && Number(env.MAX_DEAL_NAIRA) < 1000000) add('warn', `MAX_DEAL_NAIRA is set to ${env.MAX_DEAL_NAIRA}, below the new ₦1,000,000. Delete it (or set 1000000) under Settings → Variables.`);
   if (!config.adminAlertPhone) add('warn', 'ADMIN_ALERT_PHONE isn’t set, so the admin login is a password only. Set it to your phone number and the admin login will also need a code texted to you.');
   else if (String(env.ADMIN_RECOVERY_CODE || '').trim().length < 12) add('warn', 'Add a secret ADMIN_RECOVERY_CODE (at least 12 characters, kept somewhere safe offline). It lets you log in to admin if the SMS code can’t reach you.');

@@ -18,6 +18,7 @@ export const RULES = (deal) => [
   'Check the item at the door. Only give the rider your 4-digit delivery PIN if it matches this description.',
   `After delivery you have ${deal.inspection_hours % 24 === 0 && deal.inspection_hours > 24 ? `${deal.inspection_hours / 24} days` : `${deal.inspection_hours} hours`} (set by the seller for this deal) to report a hidden problem. If you report nothing, the payment is expected to be released to the seller when that time ends. A report holds it for review.`,
   `If the seller does not hand the item to the courier within ${deal.delivery_days} day(s), you get a full refund.`,
+  'Every refund is sent minus the bank transfer fee: ₦40, or ₦70 for a refund above ₦50,000.',
   'Wrong, fake, damaged or not-as-described item: the item goes back to the seller and you get a full refund.',
   'If you refuse a correct item, the cost of delivery and return may be deducted from your refund. Every deduction is shown to you in writing.',
   'Disputes are decided by TrustGap staff using evidence from both sides and the courier. You can appeal once by replying to the decision.',

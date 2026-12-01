@@ -27,12 +27,13 @@ FACTS ABOUT TRUSTGAP
 - Buyers verify their identity once (NIN or BVN with date of birth), checked by the payment partner; TrustGap never stores the number. Refund accounts must be in the buyer's own name.
 - Sellers sign up with their phone number, verify their identity with their NIN (or a registered business with its CAC number), and add a payout bank account in their own (or the business's) name. Links: 1 to 4 photos, the item price must be at least twice the delivery fee, links expire after 1, 6, 24 or 72 hours. Deals up to ₦1,000,000 per link; above that the seller contacts support.
 - Fees, all shown on the link before anyone pays; the seller chooses who pays delivery and fees (buyer, seller, or half each):
-  TrustGap fee: 1.5% of the item price (1% on the part above ₦200,000), at least ₦100, at most ₦15,000.
-  Payment processing: the payment partner's charge passed on at cost, about 1.5% plus ₦220.
-  Delivery: the courier price for the route and weight.
+  TrustGap fee: 4% of the item price, at least ₦1,000, at most ₦30,000. That is the only fee. State it plainly; don't break it down or explain what it pays for.
+  Delivery: the courier price for the route and weight, plus TrustGap's handling charge.
   Dispute fee: 4% of the item price, ₦1,000 to ₦15,000, paid only by whoever is at fault when TrustGap decides a dispute.
   Changing your mind, or refusing an item that matches the description: the buyer's refund is reduced by twice the delivery fee (both trips), plus the dispute fee if TrustGap has to decide it. The buyer accepts this before paying.
-- Early-access code EARLYGAP removes the TrustGap fee (not delivery or processing) from one deal, until 31 January 2027.
+- Early-access code EARLYGAP takes 50% off the TrustGap fee (delivery still applies) on one deal, until 31 January 2027.
+- Seller invites: a seller who joins with another seller's invite link gets 50% off the TrustGap fee on their first 2 deals; the inviter earns one more such deal when that seller completes their first protected deal. These can't be combined with EARLYGAP.
+- Every refund, whoever is at fault, is sent minus the bank transfer fee: ₦40, or ₦70 when the refund is above ₦50,000.
 - When something goes wrong: wrong, fake, damaged or not as described: report it within the inspection window; the item goes back to the seller, then the refund is sent. Refused at the door: the same rider takes it back. Seller misses the ship-by time, or delivery isn't confirmed within 7 days of dispatch: the team reviews it. The money stays held until a decision. Both sides give their account and photos; the decision is explained in writing. Refunds are sent as soon as the decision is made (and the returned item is back with the seller), usually arriving the same day; banks can take 1 to 3 working days.
 - A seller who loses a dispute may owe a charge; it is taken from their next payout or paid from their dashboard, and they can't create links until it's paid.
 - TrustGap is in early access before launch on Monday 7 December 2026. People can join the early-access list at trustgap.co/early-access.html.
@@ -54,7 +55,7 @@ export function dealFacts(d) {
   return [
     'THE DEAL ON THIS PAGE (from TrustGap\'s records; numbers only):',
     `- Status: ${d.status}. Seller identity verified: ${d.seller?.identity_verified ? 'yes' : 'no'}.`,
-    `- Item price ${naira(d.price?.item)}; delivery the buyer pays ${naira(d.price?.delivery)}; TrustGap fee the buyer pays ${naira(d.price?.platform_fee)}; payment processing the buyer pays ${naira(d.price?.processing_fee)}; the buyer pays ${naira(d.price?.total)} in total.`,
+    `- Item price ${naira(d.price?.item)}; delivery the buyer pays ${naira(d.price?.delivery)}; TrustGap fee the buyer pays ${naira((d.price?.platform_fee || 0) + (d.price?.processing_fee || 0))}; the buyer pays ${naira(d.price?.total)} in total.`,
     `- Delivery paid by ${payer[d.delivery_payer] || d.delivery_payer}; fees paid by ${payer[d.fee_payer] || d.fee_payer}.`,
     `- The seller hands it to the courier within ${d.delivery_days} day(s) of payment. Inspection window: ${d.inspection_hours} hours after delivery. Dispute fee: ${naira(d.dispute_fee)}.`,
     `- The link expires ${d.expires_at}.`,

@@ -14,7 +14,7 @@ import { randomToken } from '../lib/crypto.js';
 import { formatNaira } from '../lib/money.js';
 import { UserError, iso, getDeal, getOrder, logEvent, ledgerRow, settlesAt, fmtDate, trackUrl } from './common.js';
 import { refreshDeal } from './deals.js';
-import { markPaid, sendPendingTransfers } from './orders.js';
+import { markPaid, sendPendingTransfers, refundRows, refundAfterFee } from './orders.js';
 import { alertPaymentReview } from './alerts.js';
 
 const MAX_ACCOUNTS_PER_ORDER = 6;
@@ -172,7 +172,7 @@ export async function resolvePaymentReview(ctx, orderId, { tx_ref: txRef, action
   if (claim.meta.changes !== 1) throw new UserError('That payment has already been handled.', 409);
   const settles = iso(settlesAt(ctx, ctx.now()));
   await insert(ctx.env, 'ledger', ledgerRow(ctx, order.id, 'collected', item.got, 'buyer', 'success'));
-  await insert(ctx.env, 'ledger', ledgerRow(ctx, order.id, 'buyer_refund', item.got, 'buyer', 'pending', settles));
+  for (const row of refundRows(ctx, order.id, item.got, settles)) await insert(ctx.env, 'ledger', row);
   await run(ctx.env, "UPDATE transfer_accounts SET status = 'refunded' WHERE tx_ref = ?", txRef);
   await logEvent(ctx, order.id, who, 'payment_review_refunded', { tx_ref: txRef, amount: item.got });
   await sendPendingTransfers(ctx, order.id);
@@ -181,7 +181,7 @@ export async function resolvePaymentReview(ctx, orderId, { tx_ref: txRef, action
     event: 'payment_review_refund',
     phone: order.buyer_phone,
     email: order.buyer_email,
-    sms: `TrustGap: your payment of ${formatNaira(item.got)} for order ${order.ref} is being refunded in full to your ${order.refund_bank_name} account ending ${order.refund_account_last4}.${PAYABLE.includes(order.status) ? ` To go ahead with the deal, pay exactly ${formatNaira(order.amount)} from your tracking page: ${trackUrl(ctx, order)}` : ''}`,
+    sms: `TrustGap: your payment of ${formatNaira(item.got)} for order ${order.ref} is being refunded${(() => { const net = refundAfterFee(ctx, item.got); return net < item.got ? ` (${formatNaira(net)} after the ${formatNaira(item.got - net)} transfer fee)` : ''; })()} to your ${order.refund_bank_name} account ending ${order.refund_account_last4}.${PAYABLE.includes(order.status) ? ` To go ahead with the deal, pay exactly ${formatNaira(order.amount)} from your tracking page: ${trackUrl(ctx, order)}` : ''}`,
     emailSubject: `Refund for order ${order.ref}`,
   });
   return { order: await getOrder(ctx, order.id), action };
