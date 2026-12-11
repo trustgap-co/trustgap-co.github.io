@@ -195,7 +195,7 @@ describe('survey and early-access answers through the Worker', () => {
     const t = boot({ LEADS_WEBHOOK_URL: 'https://hook.eu1.make.com/secret-abc' });
     const ip = { 'CF-Connecting-IP': '203.0.113.50' };
     let last;
-    for (let i = 0; i < 7; i++) last = await t.call('POST', '/api/leads', { form: 'survey', submission_id: `id-${i}` }, null, ip);
+    for (let i = 0; i < 61; i++) last = await t.call('POST', '/api/leads', { form: 'survey', submission_id: `id-${i}` }, null, ip);
     assert.equal(last.status, 429);
   });
 });
@@ -203,11 +203,19 @@ describe('survey and early-access answers through the Worker', () => {
 describe('KudiSMS direct', () => {
   const kudiOk = (extra = {}) => ok({ status: 'success', error_code: '000', cost: '3.50', data: '2348031234567|98a0ca4c-8609', msg: 'Message received Successfully', ...extra });
   const signup = (t) => t.post('/api/auth/signup', { full_name: 'Adebayo Oluwaseun John', business_name: 'Bayo', phone: '08031234567', email: 'b@x.ng', terms_accepted: true });
+  // A verified seller asking for a login code: the one code message that goes by SMS and email.
+  const loginCode = async (t) => {
+    const s = await signup(t);
+    await t.post('/api/auth/verify', { phone: '08031234567', code: s.data.dev_code });
+    await t.db('DELETE FROM outbox');
+    calls.length = 0;
+    return t.post('/api/auth/login', { phone: '08031234567' });
+  };
 
   test('SMS go to the corporate route with the key as the token; Make gets only the email', async () => {
     stubFetch((url) => (url.startsWith('https://my.kudisms.net') ? kudiOk() : ok({})));
     const t = boot({ KUDISMS_API_KEY: 'kudi-key', KUDISMS_SENDER_ID: 'TrustGap', MAKE_WEBHOOK_URL: 'https://hook.make.test/abc' });
-    await signup(t);
+    await loginCode(t);
     const kudi = calls.find((c) => c.url.startsWith('https://my.kudisms.net'));
     assert.equal(kudi.url, 'https://my.kudisms.net/api/corporate');
     const sent = Object.fromEntries(kudi.init.body);
@@ -225,10 +233,14 @@ describe('KudiSMS direct', () => {
   });
 
   test('bulk route uses gateway 2; a failed email is retried without texting again', async () => {
-    let makeUp = false;
+    let makeUp = true;
     stubFetch((url) => (url.startsWith('https://my.kudisms.net') ? kudiOk({ data: ['2348031234567|abc'] }) : makeUp ? ok({}) : new Response('down', { status: 500 })));
     const t = boot({ KUDISMS_API_KEY: 'kudi-key', KUDISMS_ROUTE: 'bulk', MAKE_WEBHOOK_URL: 'https://hook.make.test/abc' });
-    await signup(t);
+    await signup(t).then((s) => t.post('/api/auth/verify', { phone: '08031234567', code: s.data.dev_code }));
+    await t.db('DELETE FROM outbox');
+    calls.length = 0;
+    makeUp = false;
+    await t.post('/api/auth/login', { phone: '08031234567' });
     const kudi = calls.filter((c) => c.url.startsWith('https://my.kudisms.net'));
     assert.equal(kudi[0].url, 'https://my.kudisms.net/api/sms');
     assert.equal(kudi[0].init.body.get('gateway'), '2');

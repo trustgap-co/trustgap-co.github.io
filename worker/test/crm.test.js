@@ -52,7 +52,7 @@ test('a seller with no sale for 30 days becomes dormant; the dashboard and pipel
   assert.equal(board.find((c) => c.stage === 'signed_up').sellers.length, 1);
   const dash = (await t.get('/api/admin/crm', admin)).data;
   assert.equal(dash.contacts, 4);
-  assert.deepEqual(dash.by_type, { seller: 2, buyer: 1, subscriber: 2 });
+  assert.deepEqual(dash.by_type, { seller: 2, buyer: 1, subscriber: 2, early_access: 0 });
   assert.equal(dash.stages.dormant, 1);
 });
 

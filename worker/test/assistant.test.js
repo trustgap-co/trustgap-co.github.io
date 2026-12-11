@@ -89,10 +89,10 @@ test('an admin login sent with a question changes nothing: same limited assistan
   assert.match(system, /no access to any account, order, payment, database, admin page/);
 });
 
-test('limits: 20 messages an hour per connection, and a daily cap for the whole site', async () => {
+test('limits: 60 messages an hour per connection, and a daily cap for the whole site', async () => {
   const t = boot(ENV);
   const ask = () => t.call('POST', '/api/assistant', { messages: [{ role: 'user', content: 'Hi' }] }, null, { 'CF-Connecting-IP': '1.2.3.4' });
-  for (let i = 0; i < 20; i++) assert.equal((await ask()).status, 200);
+  for (let i = 0; i < 60; i++) assert.equal((await ask()).status, 200);
   assert.equal((await ask()).status, 429);
   const t2 = boot({ ...ENV, ASSISTANT_DAILY_LIMIT: '2' });
   const q = () => t2.post('/api/assistant', { messages: [{ role: 'user', content: 'Hi' }] });
@@ -111,4 +111,14 @@ test('a refusal gets a polite answer; Admin sees what people ask', async () => {
   const list = (await t.get('/api/admin/assistant', admin)).data;
   assert.equal(list.model, 'claude-haiku-5-5');
   assert.equal(list.questions[0].question, 'something unsafe');
+});
+
+test('the assistant knows about buyer requests only while they are switched on', async () => {
+  const ask = async (env) => {
+    calls = [];
+    await boot(env).post('/api/assistant', { page: 'public', messages: [{ role: 'user', content: 'Can I start a deal as a buyer?' }] });
+    return calls[0].body.system.map((s) => s.text).join('\n');
+  };
+  assert.doesNotMatch(await ask(ENV), /request\.html/);
+  assert.match(await ask({ ...ENV, BUYER_REQUESTS: 'on' }), /trustgap\.co\/request\.html/);
 });

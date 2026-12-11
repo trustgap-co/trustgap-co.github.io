@@ -41,7 +41,7 @@ test('the seller welcome email goes through Resend as the founder’s HTML email
   assert.equal(welcome.body.from, 'TrustGap <hello@trustgap.test>');
   assert.equal(welcome.body.reply_to, 'support@trustgap.test');
   assert.match(welcome.body.html, /#0B1B3D/, 'TrustGap navy');
-  assert.match(welcome.body.html, /#F4B740/, 'TrustGap gold');
+  assert.match(welcome.body.html, /assets\/images\/brand\/email-shield\.png/, 'the TrustGap shield');
   assert.match(welcome.body.html, /Tubalcain M\./);
   assert.match(welcome.body.text, /Welcome to TrustGap/);
   const row = await t.one("SELECT * FROM outbox WHERE event = 'seller_welcome_email'");

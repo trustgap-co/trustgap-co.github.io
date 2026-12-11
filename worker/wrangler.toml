@@ -8,6 +8,12 @@ database_name = "trustgap"
 database_id = "ebea18ed-ac3c-42de-88b8-8d2c75e223e4"
 migrations_dir = "migrations"
 
+# Optional: keep photos in Cloudflare R2 instead of the database (see "Photos in Cloudflare R2" in
+# ../SETUP.md). Create the bucket first, then remove the # from the three lines below.
+# [[r2_buckets]]
+# binding = "PHOTOS"
+# bucket_name = "trustgap-photos"
+
 [triggers]
 crons = ["*/5 * * * *"]
 
@@ -23,12 +29,10 @@ IDENTITY_PROVIDER = "mock"        # "monnify" once MONNIFY_API_KEY / MONNIFY_SEC
 LOGISTICS_PROVIDER = "manual"      # "fez" once FEZ_USER_ID / FEZ_PASSWORD are set
 FEZ_API_BASE = "https://apisandbox.fezdelivery.co/v1"
 REQUIRE_SELLER_ID = "true"
-FEE_PERCENT = "1.5"               # TrustGap fee on the price up to FEE_TIER_NAIRA
-FEE_TIER_NAIRA = "200000"
-FEE_PERCENT_ABOVE = "1"           # on the part of the price above FEE_TIER_NAIRA
-FEE_MIN_NAIRA = "100"
+FEE_PERCENT = "4"                 # TrustGap fee: 4% of the item price
+FEE_MIN_NAIRA = "1000"            # at least ₦1,000
+FEE_CAP_NAIRA = "30000"           # at most ₦30,000
 MIN_PRICE_DELIVERY_MULTIPLE = "2"  # item price must be at least this × delivery fee (0 = off)
-FEE_CAP_NAIRA = "15000"           # TrustGap fee never more than this per deal (0 = no cap)
 # Payment processing and settlement: leave these four out to use the payment provider's own
 # defaults (Flutterwave 2% capped at ₦2,000 + ₦57.79, next-day settlement; EscrowPay 1.5%, no cap,
 # + ₦220, no settlement wait). Set one only to override it.
@@ -47,6 +51,6 @@ DISPUTE_FEE_MIN_NAIRA = "1000"
 KUDISMS_SENDER_ID = "TrustGap"        # your approved sender ID
 KUDISMS_ROUTE = "corporate"          # corporate (reaches DND) or bulk (promotional, gateway 2)
 INSPECTION_HOURS = "24"
-PROMO_CODE = "EARLYGAP"           # early-access code: no TrustGap fee on one deal ("" switches it off)
-PROMO_ENDS = "2027-01-31"         # last day the code works (Lagos time)
+PROMO_CODE = "EARLYGAP"           # early-access code: 50% off the TrustGap fee on one deal ("" switches it off)
+PROMO_ENDS = "2027-02-28"         # last day the code works (Lagos time)
 PROMO_MAX_USES = "1000"           # total deals/orders it can be used on

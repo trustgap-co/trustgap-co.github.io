@@ -119,6 +119,19 @@ describe('seller sign-in and verification', () => {
     assert.ok(token);
   });
 
+  test('the first code goes by SMS only, never to the email typed at sign-up', async () => {
+    const t = boot();
+    // Someone signs up with a number that isn't theirs, and their own email.
+    await t.post('/api/auth/signup', { ...SELLER, email: 'attacker@x.ng' });
+    await t.post('/api/auth/login', { phone: SELLER.phone });
+    const codes = await t.db("SELECT to_phone, to_email FROM outbox WHERE event = 'login_code'");
+    assert.equal(codes.length, 2);
+    for (const c of codes) {
+      assert.equal(c.to_phone, '+2348031234567');
+      assert.equal(c.to_email, null, 'an unverified email never gets the code');
+    }
+  });
+
   test('a daily SMS budget caps code messages across everyone', async () => {
     const t = boot({ OTP_DAILY_LIMIT: '2' });
     for (const phone of ['08031110001', '08031110002']) {
@@ -135,13 +148,25 @@ describe('seller sign-in and verification', () => {
     const t = boot();
     const ip = { 'CF-Connecting-IP': '203.0.113.9' };
     let last;
-    for (let i = 0; i < 11; i++) last = await t.call('POST', '/api/auth/login', { phone: `0803222${String(i).padStart(4, '0')}` }, null, ip);
+    // High enough for a mobile network's shared address; each phone number has its own, lower limit.
+    for (let i = 0; i < 121; i++) last = await t.call('POST', '/api/auth/login', { phone: `0803222${String(i).padStart(4, '0')}` }, null, ip);
     assert.equal(last.status, 429);
     assert.match(last.data.error, /Too many requests from this connection/);
     const other = await t.call('POST', '/api/auth/login', { phone: '08033330000' }, null, { 'CF-Connecting-IP': '198.51.100.7' });
     assert.equal(other.status, 200, 'another connection is unaffected');
     t.advanceHours(2);
     assert.equal((await t.call('POST', '/api/auth/login', { phone: '08033330001' }, null, ip)).status, 200, 'the window resets');
+  });
+
+  test('an IPv6 device can’t dodge the limit by switching address within its block', async () => {
+    const t = boot();
+    let last;
+    for (let i = 0; i < 121; i++) {
+      last = await t.call('POST', '/api/auth/login', { phone: `0803444${String(i).padStart(4, '0')}` }, null, { 'CF-Connecting-IP': `2001:db8:abcd:12:${i.toString(16)}::1` });
+    }
+    assert.equal(last.status, 429);
+    const elsewhere = await t.call('POST', '/api/auth/login', { phone: '08035550001' }, null, { 'CF-Connecting-IP': '2001:db8:abcd:13::1' });
+    assert.equal(elsewhere.status, 200, 'the next block is someone else');
   });
 
   test('identity must match the seller’s name and date of birth', async () => {
