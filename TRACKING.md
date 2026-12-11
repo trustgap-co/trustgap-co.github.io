@@ -1,4 +1,7 @@
-# Website tracking (GA4 + Meta Pixel)
+# Website tracking (GA4 through Google Tag Manager + Meta Pixel)
+
+GA4 now runs inside Google Tag Manager (GTM-55MJWTZK): the events and parameters below are the same,
+and reach GA4 through the container in `gtm/` (see SETUP.md §9).
 
 All tracking code is in `docs/assets/js/analytics.js`. You only edit `docs/assets/js/site-info.js`.
 
@@ -8,9 +11,10 @@ In `docs/assets/js/site-info.js` → `tracking`:
 
 ```js
 tracking: {
-  ga4Id: 'G-XXXXXXXXXX',          // GA4 → Admin → Data streams → Web → Measurement ID
+  ga4Id: 'G-XXXXXXXXXX',          // leave as is: GA4 runs in Tag Manager (only set it if you remove it there)
   metaPixelId: '000000000000000', // Meta Events Manager → Data sources → your pixel's ID
-  requireConsent: false,          // on by default; true = a banner asks first
+  gtmId: 'GTM-55MJWTZK',          // Google Tag Manager container (GA4 lives here)
+  requireConsent: true,           // true = a banner asks first
 },
 ```
 

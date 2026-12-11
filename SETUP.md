@@ -640,6 +640,48 @@ How it behaves:
 - **No personal data is sent:** no names, phone numbers, emails, addresses, bank details, NINs or
   PINs. As a final check, quoted text, emails and long numbers are blanked out of every event.
 - **Speed:** the trackers load last, after the page has finished and the phone is idle.
+
+**Google Tag Manager** (`gtmId: 'GTM-55MJWTZK'` in `site-info.js`). **GA4 runs inside Tag Manager**, so
+`ga4Id` in `site-info.js` is left as the placeholder `G-XXXXXXXXXX` (setting both counts every visit twice).
+- It loads only after a visitor accepts cookies, never on admin or rider pages. The site runs Google's
+  container snippet from `analytics.js` (the security policy blocks inline scripts), so you don't
+  paste the snippet into any page.
+- **Set up GA4 in Tag Manager (once, and again when events change):** import
+  `gtm/trustgap-gtm-container.json` (made by `python3 tools/gtm_container.py`):
+  1. tagmanager.google.com → container GTM-55MJWTZK → **Admin → Import container**.
+  2. Choose the file. Workspace: **Existing → Default Workspace**. Option: **Merge → Overwrite conflicting
+     tags, triggers and variables** (updates the TrustGap items, leaves your other tags alone). **Confirm**.
+  3. Click **Preview**, open trustgap.co, tap **Accept** on the cookie banner (in preview it always
+     asks until you accept, even if this browser said "No thanks" before), and check that
+     "GA4 - Google tag" fires on the page and "GA4 - website events" fires on events such as
+     `section_view`. GA4 → Admin → **DebugView** shows them too. If Tag Assistant says "tag not found",
+     check the live site has the latest upload (open trustgap.co with `?gtm_debug=x` added: the
+     banner must show), and turn off ad blockers for trustgap.co in that browser.
+  4. **Submit → Publish.**
+  **Publish the container before uploading the website that has `ga4Id` cleared**, or GA4 gets no data
+  in between.
+- What's in the container: a **Google tag** for `G-XPCY6S38PQ` on all pages (sends page views); a **GA4
+  event** tag that sends every website event under its own name with its parameters (each one a data
+  layer variable `tg.<name>`), plus `visitor_type` and `connection` as user properties; and one trigger
+  that matches every named event except GTM's own (`gtm.js`, `gtm.dom`, `gtm.load`...), so those never
+  reach GA4.
+- Keep only **one** Google tag for `G-XPCY6S38PQ` in the container. Two (for example one on
+  "Initialization" and one on "All Pages") can count page views twice.
+- If the import ever fails, the same setup by hand: a Google tag with ID `G-XPCY6S38PQ` on All Pages; a
+  Custom Event trigger, event name `.*` with "Use regex matching", firing on "Some custom events"
+  where `Event` **does not match RegEx** `^gtm\.` (a condition's value is plain text, so `{{Event}}`
+  can't go there); a GA4 Event tag with event name `{{Event}}` on that trigger,
+  with one event parameter per Data Layer Variable `tg.<parameter>` you want in reports (start with
+  the ones listed in TRACKING.md §3).
+- Google's own tag templates work (GA4, Google Ads conversions, Conversion Linker). **Custom HTML** tags
+  and other companies' tags are blocked by the site's security policy until their addresses are added
+  in `tools/security.py` (then run `python3 tools/security.py`). Preview mode (Tag Assistant) is allowed.
+- **TikTok pixel** (`DCDDCLRC77U5D4B154JG`) is loaded by the website itself, after Accept, from
+  `tiktokPixelId` in `docs/assets/js/site-info.js`, and sends sign-ups, checkouts, payments and the other
+  conversion events under TikTok's standard names. **Don't add it in GTM as well** (pause or delete any
+  TikTok tag there), or every event counts twice. The Meta Pixel works the same way (`metaPixelId`).
+- If you add tags that set new cookies (for example Google Ads), ask your lawyer to add them to the
+  cookie register in `legal/cookies.html`.
 - **Purchases** are counted when the buyer lands on their tracking page after paying: once per
   order per device, with the order reference as the ID, so Meta can de-duplicate if you add
   server-side events later.
@@ -760,7 +802,7 @@ TrustGap ₦0, never less.
 | Name | Default | Meaning |
 |---|---|---|
 | `PROMO_CODE` | `EARLYGAP` | The code (not case-sensitive). Set it to empty to switch the offer off. |
-| `PROMO_ENDS` | `2027-01-31` | Last day it works (Lagos time). |
+| `PROMO_ENDS` | `2027-02-28` | Last day it works (Lagos time). |
 | `PROMO_MAX_USES` | `1000` | Total links + orders it can be used on, to cap what it can cost. |
 
 If you change the code or the end date, change `earlyAccessCode` / `earlyAccessCodeEnds` in
@@ -916,6 +958,12 @@ messages are processed by TrustGap's AI provider (Anthropic) to answer them; ask
 - **Rate limits** per connection (codes, logins, payments, reports, survey) and a daily cap on login-code
   SMS across everyone: `OTP_DAILY_LIMIT` (default 300). Login and sign-up give the same reply whether
   or not a number has an account. For extra protection, add Cloudflare rate-limiting rules too.
+- **Why the per-connection limits are high:** MTN, Airtel, Glo and 9mobile put thousands of phones
+  behind the same internet address, so a low limit per address would block real people on launch day.
+  The address limits only stop floods (for example 120 login codes an hour, 200 checkouts in 10
+  minutes from one address). The real protection is per person: a few codes per phone number, a few
+  tries per code, 3 ID checks per phone a day, and the daily SMS cap. On IPv6, one phone gets a whole
+  block of addresses, so the limit counts the block, not the single address.
 - **Browser protections** in every page (GitHub Pages can't send headers): a Content Security Policy
   (scripts only from the site, Google Analytics and the Meta Pixel), no referrer from private pages, and
   a frame guard. **Run `python3 tools/security.py` after adding a page or changing `API_URL`.** The
@@ -962,3 +1010,170 @@ npm test                                      # (in worker/) 79 tests, no Cloudf
 
 Admin locally: http://localhost:8080/admin/ with the password from `.dev.vars`.
 Analytics locally: add `?debug_tracking=1` to see every event in the browser console (no IDs needed).
+
+## Google reviews
+
+**"Leave a review" links work straight away.** They appear:
+- on the home page;
+- on the buyer's and seller's order pages once a deal is complete;
+- in the "order complete" and "payment released" SMS and email.
+
+The link is set in two places, which must match:
+- the Worker's `GOOGLE_REVIEW_URL` (default `https://g.page/r/CdA_kBeEHhQSECE/review`);
+- `googleReviewUrl` in `docs/assets/js/site-info.js`.
+
+**To show your rating and recent reviews on the home page:**
+
+1. In Google Cloud Console, create a project and turn on billing. Check the current Places API
+   pricing first: the reviews field is billed at a higher tier. Set a budget alert.
+2. Enable **Places API (New)** for the project.
+3. Create an API key. Restrict it to **Places API (New)** only. Don't add a website restriction:
+   the Worker calls Google from the server, not from a browser.
+4. Find your Place ID with Google's Place ID Finder: search for your business name exactly as it
+   appears on your Business Profile.
+5. In Cloudflare → Worker → Settings → Variables:
+   - add the **Secret** `GOOGLE_PLACES_API_KEY`;
+   - add the variable `GOOGLE_PLACE_ID`.
+   Deploy.
+
+**Optional:** `GOOGLE_REVIEWS_CACHE_MINUTES` (default 60) sets how long Cloudflare keeps Google's
+answer, so each home-page visit doesn't cost an API call. `0` asks Google every time.
+
+**How the reviews are handled:**
+- Reviews are never saved in the database.
+- They are shown as Google returns them (up to 5), with the reviewer's name and link and
+  "Reviews from Google".
+- If Google is unreachable or the key is wrong, the home page shows just the "Leave a review" button.
+
+## Early-access invites
+
+Everyone who joins early access gets an invite link (`early-access.html?ref=CODE`). This needs no
+setup. For each friend who joins with the link and then verifies their phone on TrustGap after
+launch (a seller account or a paid order), the inviter earns:
+- as a seller: one half-fee deal, up to `EA_INVITE_SELLER_CAP` (default 5);
+- as a buyer: one more use of the early-access code, up to `EA_INVITE_BUYER_CAP` (default 3).
+
+The Google Sheet gets two new columns: `invite_code` and `invited_by`. Add them in the Make
+scenario if it maps columns one by one.
+
+## Invite-only soft launch
+
+Before the public launch, set the Worker variable `SOFT_LAUNCH` to `on`. Then:
+- **Seller sign-up is closed** except for early-access members you let in.
+- **Existing sellers** can still log in.
+- **Buyers** can pay any seller's link.
+
+To let someone in, open CRM → Contacts → type *Early access* → the person → **Let in before
+launch**. They get an SMS (and an email) with the sign-up link. They must sign up with the same
+phone number they joined the list with.
+
+At the public launch, delete `SOFT_LAUNCH` (or set it to `off`) and set `launched: true` in
+`docs/assets/js/site-info.js`.
+
+**Early-access emails:**
+- Everyone who joins the list with an email gets the founder's welcome email automatically.
+- To follow up, use CRM → Contacts → type *Early access*. Email one person, or use "Email this
+  group" to email everyone on the list who hasn't opted out.
+
+## Buyer requests (buyer starts the deal)
+
+Off until you set the Worker variable `BUYER_REQUESTS` to `on`. Then:
+- The buyer opens `request.html` (also linked from the buyers page), enters the item, the price they
+  agreed, the delivery address, their refund account and their ID. **EscrowPay checks their
+  identity at this point**, before any link is made (with `BUYER_VERIFICATION = true`).
+- They get two links by SMS: one to send to the seller, and a private one to follow the request.
+- The seller opens the link, logs in (or signs up, even during the soft launch) and fills in the
+  item. The buyer's address is already on it and can't be changed.
+- The buyer gets an SMS with the pay link. Only the buyer who started the request can pay it,
+  and they aren't asked for their ID again.
+- A request stays open for 72 hours. A buyer can have up to 5 open requests.
+
+Before switching it on, ask the lawyer to add a clause about buyer-started deals to the Terms and
+the Buyer Terms.
+
+## Seller photos, trust profiles and receipts
+
+Both are off until launch. The database tables come with the Worker update (migrations 0039 and
+0040, and 0041 and 0042 for profiles and buyer receipts, run by themselves), so nothing changes for anyone until you switch them on.
+
+**Seller profile photo or logo** (Worker variable `SELLER_PHOTOS` = `on`):
+- Sellers add a photo or logo in Settings. The website crops it square and shrinks it; the Worker
+  takes JPEG only and removes the hidden details (camera, GPS location) before saving it.
+- Every new photo waits for the team. Admin → Sellers → **Profile photos to check**: Approve, or
+  pick a reason to decline. The seller gets a notification either way. Admin and CR Admin can
+  review. A seller can change their photo up to 5 times a day.
+- Buyers see the photo on the payment link, always next to the seller's verified name and badge.
+  Until it's approved they see the seller's initial.
+
+**Status receipts** (Worker variable `STATUS_RECEIPTS` = `on`):
+- On a completed order, once the seller's payout has been sent, the seller's order page offers
+  **Share a receipt on your Status**. They word the item (no phone numbers, handles or links) and
+  choose whether to show the price. Orders that had a dispute never get a receipt.
+- The picture (1080 × 1920) is drawn by the website from TrustGap's records: seller name, badge,
+  photo, "Paid through TrustGap", the item, state, date, a code like TG-ABCDE-FGHJK and a QR code.
+  No buyer details.
+- Anyone can check a code at `trustgap.co/receipt.html`. The link checker also recognises receipt
+  links. If the order is later refunded, the check page says so.
+
+**Trust profiles** (Worker variable `TRUST_PROFILES` = `on`):
+- In Settings, a verified seller picks a name and gets a public page at `trustgap.co/s/<name>`:
+  approved photo, verified name (for a business, its CAC name), badge, record and their last 6
+  receipts. No phone number or bank details. It always says "Only pay me through a trustgap.co
+  link."
+- Names are 3 to 30 letters or numbers. Names that could pass for TrustGap ("trustgap", "official",
+  "support", "verify"…) and phone numbers are refused. A seller can change it 3 times a day; a
+  suspended seller's page says it's paused.
+- Payment links show "See <seller>'s trust profile", and the link checker recognises profile links.
+- The `/s/<name>` address works through Cloudflare Pages' `_redirects` file, which
+  `tools/cloudflare_pages.py` now writes into the Pages folder. `profile.html?u=<name>` also works.
+
+**Buyer receipts** (Worker variable `BUYER_RECEIPTS` = `on`):
+- On a completed order with no dispute, the buyer's tracking page offers "Share your receipt on your
+  Status": "I bought this safely with TrustGap", the item, the seller's name and badge, the month,
+  a code and a QR code.
+- Price and delivery state are off unless the buyer turns them on. Only the month is shown.
+- The item photo is the seller's listing photo, or the buyer's own photo (it never leaves their
+  phone), or none. Sellers can stop buyers using their listing photo in Settings → Buyer receipts.
+- No buyer receipt when the buyer's name or phone number matches the seller's.
+- The check page shows "Bought by a verified buyer" and nothing else about the buyer.
+
+**“Buy from …” on trust profiles** (needs `TRUST_PROFILES` and `BUYER_REQUESTS` both `on`):
+- The main button on a seller's profile opens a buyer request addressed to that seller
+  (`request.html?to=<name>`). The buyer enters the item, the agreed price and their details, and
+  verifies once. TrustGap texts the seller the link and puts it under their bell. Only that seller can
+  fill it in; the buyer can also send the link themselves.
+- With buyer requests off, the profile tells buyers to ask the seller for a payment link instead.
+
+**Checking a receipt code:** the Check a link page has a “Link / Receipt code” switch
+(`link-check.html#receipt`), and a code typed or pasted without a link is checked as a receipt.
+The switch shows while `STATUS_RECEIPTS` or `BUYER_RECEIPTS` is on. QR codes still open `receipt.html`.
+
+**Logo in emails and link previews:** emails show the shield from
+`docs/assets/images/brand/email-shield.png` (so the website must be live for it to load). The link
+preview picture is `docs/assets/images/og-image.png`; after changing it, raise the `?v=` number in
+`tools/seo.py` and run it, because WhatsApp keeps old previews by address.
+
+Before switching any of these on, ask the lawyer to add seller profile photos, trust profiles and
+public receipts (seller and buyer) to the Privacy Policy, the Seller Terms and the Buyer Terms.
+
+## Photos in Cloudflare R2 (optional, recommended before launch)
+
+Item photos, dispute evidence, template photos and seller photos are kept in the D1 database by
+default. D1's free plan holds 5 GB, and photos fill it fastest. Cloudflare R2 holds 10 GB free and
+doesn't count against the database, so the database stays small and fast.
+
+1. In the Cloudflare dashboard, open **R2 Object Storage**. If asked, add a payment card (the free
+   tier is 10 GB storage and millions of reads a month; you're only charged above it).
+2. **Create bucket**, name it `trustgap-photos`, location Automatic. Leave public access **off**:
+   photos are served only through the Worker, which checks who may see them.
+3. Open the Worker (`trustgap-api`) → **Settings → Bindings → Add → R2 bucket**. Variable name
+   `PHOTOS`, bucket `trustgap-photos`. Save and deploy.
+   (If you deploy with Wrangler, remove the `#` from the `[[r2_buckets]]` lines in `worker/wrangler.toml` instead.)
+4. That's all. Every 5 minutes the Worker moves up to 10 photos of each kind from the database into
+   the bucket, so older photos move over by themselves. New photos are saved in the database first and
+   moved at the next run. Pages show them the same either way.
+5. A photo is removed from the bucket only when nothing uses it any more (for example after a template
+   is deleted, or when the retention clean-up removes old photos).
+
+Without the `PHOTOS` binding nothing changes: photos stay in the database. Don't delete the bucket or
+remove the binding once photos have moved, or those photos will stop showing.
