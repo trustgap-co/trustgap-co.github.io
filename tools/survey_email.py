@@ -122,9 +122,13 @@ def page():
 <div style="display:none;max-height:0;overflow:hidden;opacity:0">{e(PREVIEW)}</div>
 <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="background:{BG}"><tr><td align="center" style="padding:24px 12px">
 <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="max-width:580px;background:#FFFFFF;border-radius:14px;overflow:hidden;border:1px solid {LINE}">
-  <tr><td style="background:{NAVY};padding:20px 28px;font:700 24px {FONT};color:#FFFFFF">Trust<span style="font-weight:400">Gap</span>
-    <span style="float:right;font:600 12px {FONT};color:{GOLD};padding-top:8px">Survey results</span></td></tr>
-  <tr><td style="height:4px;background:{GOLD};font-size:0;line-height:0">&nbsp;</td></tr>
+  <tr><td style="background:{NAVY};padding:18px 28px">
+    <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0"><tr>
+      <td width="34" style="width:34px;padding-right:10px;vertical-align:middle"><img src="{SITE}/assets/images/brand/email-shield.png" width="32" height="35" alt="" style="display:block;border:0"></td>
+      <td style="vertical-align:middle;font:700 24px {FONT};color:#FFFFFF;letter-spacing:-0.3px">Trust<span style="font-weight:400">Gap</span></td>
+      <td align="right" style="vertical-align:middle;font:600 12px {FONT};color:#9DB9F5">Survey results</td>
+    </tr></table></td></tr>
+  <tr><td style="height:4px;background:#4F8FD6;background-image:linear-gradient(90deg,#234B7C,#29689D,#40B0E6);font-size:0;line-height:0">&nbsp;</td></tr>
   <tr><td style="padding:26px 28px 22px">
     <h1 style="margin:0 0 16px;font:700 24px/31px {FONT};color:{NAVY}">You told us where online transactions break down</h1>
     {body()}

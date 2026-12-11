@@ -188,8 +188,8 @@ HEAD = '''<!doctype html>
   <link rel="icon" href="../assets/favicon.png" type="image/png">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Roboto:wght@400;500;700&display=swap" media="print" data-font>
-  <noscript><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Roboto:wght@400;500;700&display=swap"></noscript>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter+Tight:ital,wght@0,500;0,600;0,700;0,800;1,600;1,700&family=JetBrains+Mono:wght@500&family=Roboto:wght@400;500;700&display=swap" media="print" data-font>
+  <noscript><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter+Tight:ital,wght@0,500;0,600;0,700;0,800;1,600;1,700&family=JetBrains+Mono:wght@500&family=Roboto:wght@400;500;700&display=swap"></noscript>
   <meta name="theme-color" content="#0B1B3D">
   <link rel="stylesheet" href="../assets/styles.css">
 </head>
@@ -245,7 +245,6 @@ def home_section(posts):
     return f'''<!-- blog:start (written by tools/blog_from_docx.py) -->
   <section class="section" id="blog">
     <div class="container">
-      <p class="eyebrow">From the blog</p>
       <h2>Buy and sell safely online</h2>
       <div class="post-grid">{cards}</div>
       <p style="margin-top:20px"><a class="btn btn-secondary" href="learn/index.html">All articles</a></p>

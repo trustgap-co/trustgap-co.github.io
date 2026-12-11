@@ -26,7 +26,7 @@ from pathlib import Path
 DOCS = Path(__file__).resolve().parent.parent / 'docs'
 BASE = 'https://trustgap.co/'
 TODAY = date.today().isoformat()
-OG_IMAGE = BASE + 'assets/images/og-image.png?v=2'  # bump when the image changes: WhatsApp caches by address
+OG_IMAGE = BASE + 'assets/images/og-image.png?v=3'  # bump when the image changes: WhatsApp caches by address
 ORG_ID, SITE_ID = BASE + '#org', BASE + '#website'
 
 # Company details come from the same file the website uses.
@@ -42,6 +42,7 @@ PAGES = {
     'fees.html': ('TrustGap fees: 1.5% protection fee and calculator · TrustGap', 'Fees', '0.8'),
     'check.html': ('Is this deal safe? Free check before you pay · TrustGap', 'Deal safety check', '0.8'),
     'quiz.html': (None, 'Spot the Scam', '0.7'),
+    'link-check.html': ('Is this a real TrustGap link or receipt? Check before you pay · TrustGap', 'Check a link', '0.7'),
     'faq.html': ('TrustGap FAQ: safe payments for WhatsApp & Instagram deals in Nigeria', 'FAQ', '0.9'),
     'about.html': (None, 'About', '0.8'),
     'contact.html': ('Contact TrustGap: questions, orders, delivery and partnerships', 'Contact', '0.7'),
@@ -62,7 +63,7 @@ for f in sorted((DOCS / 'legal').glob('*.html')):
         PAGES[rel] = (None, None, '0.4')
 
 LINKS = [('index.html', 'Home'), ('how.html', 'How TrustGap works'), ('buyers.html', 'For buyers'),
-         ('sellers.html', 'For sellers'), ('fees.html', 'Fees'), ('check.html', 'Is this deal safe?'), ('quiz.html', 'Spot the Scam'), ('learn/index.html', 'Blog'), ('faq.html', 'FAQ'), ('about.html', 'About TrustGap'), ('contact.html', 'Contact us'),
+         ('sellers.html', 'For sellers'), ('fees.html', 'Fees'), ('check.html', 'Is this deal safe?'), ('quiz.html', 'Spot the Scam'), ('link-check.html', 'Check a link'), ('learn/index.html', 'Blog'), ('faq.html', 'FAQ'), ('about.html', 'About TrustGap'), ('contact.html', 'Contact us'),
          ('early-access.html', 'Get early access'), ('survey.html', 'Survey'), ('legal/index.html', 'Policies'),
          ('legal/terms.html', 'Terms of Service'), ('legal/privacy.html', 'Privacy Policy'),
          ('legal/disputes.html', 'Returns, refunds and disputes')]
@@ -203,6 +204,13 @@ PREVIEWS = {
     'track.html': ('Track your TrustGap deal',
                    'Follow your payment and delivery, and report a problem before the inspection window ends.'),
     'rider.html': ('TrustGap delivery confirmation', 'Confirm a TrustGap delivery with the buyer\'s PIN.'),
+    'seller/request.html': ('A buyer wants to pay you with TrustGap',
+                            'Fill in the item for a verified buyer. They pay through TrustGap, and you\'re paid after delivery.'),
+    'profile.html': ('A seller\'s TrustGap profile',
+                     'Verified name, badge and record on TrustGap. Only pay through a trustgap.co link.'),
+    'receipt.html': ('Check this TrustGap receipt',
+                     'Open the receipt on trustgap.co to see whether the order really happened, and the seller\'s live record.'),
+    'request.html': ('Your TrustGap request', 'Start a protected deal and send it to the seller. You pay only after checking what they fill in.'),
 }
 PREVIEW_DESC = 'Payment protection for WhatsApp and Instagram deals in Nigeria.'
 

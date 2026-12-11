@@ -6,7 +6,7 @@
 
 Makes, in dist/ (not part of the repository):
   cloudflare-pages/   the website (a copy of docs/ with every https://trustgap-co.github.io address
-                      changed to the new one, plus Cloudflare's _headers file). Upload this folder.
+                      changed to the new one, plus Cloudflare's _headers and _redirects files). Upload this folder.
   github-redirects/   one small page per old address, which forwards a visitor (and their ?source=…
                       tracking) to the same page on the new address. Upload it to the
                       trustgap-co.github.io repository once GitHub restores the account, so links
@@ -18,6 +18,7 @@ import re
 import shutil
 import sys
 
+REDIRECTS = '/s/*  /profile  200\n'
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 DOCS = ROOT / 'docs'
 OLD = 'https://trustgap-co.github.io'
@@ -65,6 +66,9 @@ def build(base):
                 f.write_text(s.replace(OLD, base).replace(OLD_HOST, base.split('://', 1)[1]), encoding='utf-8')
                 changed += 1
     (site / '_headers').write_text(HEADERS, encoding='utf-8')
+    # Seller trust profiles: trustgap.co/s/<name> shows profile.html, with the address kept as is.
+    # (The target is /profile, not /profile.html, because Pages drops ".html" with a redirect.)
+    (site / '_redirects').write_text(REDIRECTS, encoding='utf-8')
 
     # 2. The redirect pack for the old address: every page forwards to its twin, keeping ?query and #hash.
     pages = sorted(p.relative_to(DOCS).as_posix() for p in DOCS.rglob('*.html'))
