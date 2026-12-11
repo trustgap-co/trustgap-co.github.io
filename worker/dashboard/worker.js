@@ -29,9 +29,9 @@ var __export = (target, all2) => {
 };
 var __copyProps = (to, from, except, desc) => {
   if (from && typeof from === "object" || typeof from === "function") {
-    for (let key of __getOwnPropNames(from))
-      if (!__hasOwnProp.call(to, key) && key !== except)
-        __defProp(to, key, { get: () => from[key], enumerable: !(desc = __getOwnPropDesc(from, key)) || desc.enumerable });
+    for (let key2 of __getOwnPropNames(from))
+      if (!__hasOwnProp.call(to, key2) && key2 !== except)
+        __defProp(to, key2, { get: () => from[key2], enumerable: !(desc = __getOwnPropDesc(from, key2)) || desc.enumerable });
   }
   return to;
 };
@@ -59,11 +59,20 @@ function corsHeaders(env, request) {
 }
 async function readBody(request) {
   const type = request.headers.get("Content-Type") || "";
-  if (type.includes("application/json")) return request.json().catch(() => ({}));
+  if (Number(request.headers.get("Content-Length") || 0) > MAX_BODY_BYTES) throw tooLarge();
+  if (type.includes("application/json")) {
+    const text = await request.text();
+    if (text.length > MAX_BODY_BYTES) throw tooLarge();
+    try {
+      return JSON.parse(text || "{}") ?? {};
+    } catch {
+      return {};
+    }
+  }
   if (type.includes("form")) return Object.fromEntries(await request.formData());
   return {};
 }
-var UserError, notFound, json, redirect, html, Router;
+var UserError, notFound, json, redirect, html, Router, MAX_BODY_BYTES, tooLarge;
 var init_http = __esm({
   "src/lib/http.js"() {
     UserError = class extends Error {
@@ -110,6 +119,8 @@ var init_http = __esm({
         return null;
       }
     };
+    MAX_BODY_BYTES = 6 * 1024 * 1024;
+    tooLarge = /* @__PURE__ */ __name(() => new UserError("That\u2019s too much to send at once. Try smaller or fewer photos.", 413), "tooLarge");
     __name(readBody, "readBody");
   }
 });
@@ -202,8 +213,8 @@ async function decrypt(payload, secret) {
   return dec.decode(await crypto.subtle.decrypt({ name: "AES-GCM", iv }, await aesKey(secret), data));
 }
 async function pbkdf2(password, salt) {
-  const key = await crypto.subtle.importKey("raw", enc.encode(password), "PBKDF2", false, ["deriveBits"]);
-  return b64url(await crypto.subtle.deriveBits({ name: "PBKDF2", hash: "SHA-256", salt, iterations: PBKDF2_ROUNDS }, key, 256));
+  const key2 = await crypto.subtle.importKey("raw", enc.encode(password), "PBKDF2", false, ["deriveBits"]);
+  return b64url(await crypto.subtle.deriveBits({ name: "PBKDF2", hash: "SHA-256", salt, iterations: PBKDF2_ROUNDS }, key2, 256));
 }
 async function hashPassword(password) {
   const salt = crypto.getRandomValues(new Uint8Array(16));
@@ -1232,17 +1243,17 @@ var require_sha256 = __commonJS({
       var HMAC = (
         /** @class */
         (function() {
-          function HMAC2(key) {
+          function HMAC2(key2) {
             this.inner = new Hash();
             this.outer = new Hash();
             this.blockSize = this.inner.blockSize;
             this.digestLength = this.inner.digestLength;
             var pad = new Uint8Array(this.blockSize);
-            if (key.length > this.blockSize) {
-              new Hash().update(key).finish(pad).clean();
+            if (key2.length > this.blockSize) {
+              new Hash().update(key2).finish(pad).clean();
             } else {
-              for (var i = 0; i < key.length; i++) {
-                pad[i] = key[i];
+              for (var i = 0; i < key2.length; i++) {
+                pad[i] = key2[i];
               }
             }
             for (var i = 0; i < pad.length; i++) {
@@ -1305,8 +1316,8 @@ var require_sha256 = __commonJS({
       __name(hash, "hash");
       exports2.hash = hash;
       exports2["default"] = hash;
-      function hmac2(key, data) {
-        var h = new HMAC(key).update(data);
+      function hmac2(key2, data) {
+        var h = new HMAC(key2).update(data);
         var digest = h.digest();
         h.clean();
         return digest;
@@ -1331,7 +1342,7 @@ var require_sha256 = __commonJS({
       }
       __name(fillBuffer, "fillBuffer");
       var hkdfSalt = new Uint8Array(exports2.digestLength);
-      function hkdf(key, salt, info, length) {
+      function hkdf(key2, salt, info, length) {
         if (salt === void 0) {
           salt = hkdfSalt;
         }
@@ -1339,7 +1350,7 @@ var require_sha256 = __commonJS({
           length = 32;
         }
         var counter = new Uint8Array([1]);
-        var okm = hmac2(salt, key);
+        var okm = hmac2(salt, key2);
         var hmac_ = new HMAC(okm);
         var buffer = new Uint8Array(hmac_.digestLength);
         var bufpos = buffer.length;
@@ -1510,8 +1521,8 @@ var require_dist = __commonJS({
         var _a2;
         const jsonParse = (_a2 = options === null || options === void 0 ? void 0 : options.jsonParse) !== null && _a2 !== void 0 ? _a2 : true;
         const normalizedHeaders = {};
-        for (const key of Object.keys(headers)) {
-          normalizedHeaders[key.toLowerCase()] = headers[key];
+        for (const key2 of Object.keys(headers)) {
+          normalizedHeaders[key2.toLowerCase()] = headers[key2];
         }
         const msgId = normalizedHeaders["webhook-id"];
         const msgSignature = normalizedHeaders["webhook-signature"];
@@ -1868,6 +1879,14 @@ function loadConfig(env) {
       model: String(env.ASSISTANT_MODEL || "claude-haiku-5-5").trim(),
       dailyLimit: Math.max(1, num(env.ASSISTANT_DAILY_LIMIT, 1500))
     },
+    // Google reviews: the "Leave a review" link everywhere; the home page shows reviews once
+    // GOOGLE_PLACES_API_KEY (secret) and GOOGLE_PLACE_ID are set.
+    googleReviews: {
+      reviewUrl: String(env.GOOGLE_REVIEW_URL || "https://g.page/r/CdA_kBeEHhQSECE/review").trim(),
+      placeId: String(env.GOOGLE_PLACE_ID || "").trim(),
+      apiKey: String(env.GOOGLE_PLACES_API_KEY || "").trim(),
+      cacheMinutes: Math.max(0, num(env.GOOGLE_REVIEWS_CACHE_MINUTES, 60))
+    },
     maxDealKobo: num(env.MAX_DEAL_NAIRA, 1e6) * 100,
     // The item price must be at least this many times the delivery fee, so a buyer who refuses a
     // correct item has paid enough to cover both delivery trips. 0 turns the rule off.
@@ -1884,12 +1903,26 @@ function loadConfig(env) {
     // PROMO_MAX_USES times. Leave PROMO_CODE empty to switch the offer off.
     promo: {
       code: String(env.PROMO_CODE ?? "EARLYGAP").trim().toUpperCase(),
-      endsAt: env.PROMO_ENDS === "" ? null : /* @__PURE__ */ new Date(`${env.PROMO_ENDS || "2027-01-31"}T23:59:59+01:00`),
+      endsAt: env.PROMO_ENDS === "" ? null : /* @__PURE__ */ new Date(`${env.PROMO_ENDS || "2027-02-28"}T23:59:59+01:00`),
       maxUses: num(env.PROMO_MAX_USES, 1e3)
     },
     // The default inspection window on a new link; the seller can choose 12 hours to 3 days.
     inspectionHours: [12, 24, 48, 72].includes(num(env.INSPECTION_HOURS, 24)) ? num(env.INSPECTION_HOURS, 24) : 24,
     // Referrals (core/referrals.js). REFERRALS = "off" switches the programme off.
+    // Invite-only soft launch: with SOFT_LAUNCH = on, only early-access members the admin lets in can
+    // create a seller account (core/early-access.js). Turn it off at the public launch.
+    softLaunch: String(env.SOFT_LAUNCH || "").trim().toLowerCase() === "on",
+    // Buyer-started deals (core/requests.js): BUYER_REQUESTS = on lets a buyer start a deal and send
+    // the seller a request link. Off by default.
+    buyerRequests: String(env.BUYER_REQUESTS || "").trim().toLowerCase() === "on",
+    // Seller profile photos / logos, checked by the team before buyers see them (core/seller-photos.js).
+    sellerPhotos: String(env.SELLER_PHOTOS || "").trim().toLowerCase() === "on",
+    // Status receipts for completed orders, and their public check page (core/receipts.js).
+    statusReceipts: String(env.STATUS_RECEIPTS || "").trim().toLowerCase() === "on",
+    trustProfiles: String(env.TRUST_PROFILES || "").trim().toLowerCase() === "on",
+    buyerReceipts: String(env.BUYER_RECEIPTS || "").trim().toLowerCase() === "on",
+    // Early-access invites (core/early-access.js): rewards per friend who becomes a real user.
+    earlyAccess: { sellerCap: Math.max(0, num(env.EA_INVITE_SELLER_CAP, 5)), buyerCap: Math.max(0, num(env.EA_INVITE_BUYER_CAP, 3)) },
     referrals: {
       on: String(env.REFERRALS || "on").trim().toLowerCase() !== "off",
       welcomeDeals: num(env.REFERRAL_WELCOME_DEALS, 2),
@@ -2255,8 +2288,8 @@ function pick(obj, ...paths) {
   return void 0;
 }
 __name(pick, "pick");
-function keyKind(key) {
-  const k = String(key || "").trim();
+function keyKind(key2) {
+  const k = String(key2 || "").trim();
   if (/^(?:ep_)?(?:test_sk|sk_test)_\S+$/.test(k)) return "test";
   if (/^(?:ep_)?(?:live_sk|sk_live)_\S+$/.test(k)) return "live";
   if (/^(?:ep_)?(?:pk|test_pk|live_pk)_/.test(k) || /^pk_(?:test|live)_/.test(k)) return "publishable";
@@ -2264,9 +2297,9 @@ function keyKind(key) {
 }
 __name(keyKind, "keyKind");
 function createEscrowPayClient(env) {
-  const key = String(env.ESCROWPAY_API_KEY || "").trim();
-  if (!key) throw new Error("ESCROWPAY_API_KEY is required when PAYMENT_PROVIDER=escrowpay");
-  const isTest = keyKind(key) === "test";
+  const key2 = String(env.ESCROWPAY_API_KEY || "").trim();
+  if (!key2) throw new Error("ESCROWPAY_API_KEY is required when PAYMENT_PROVIDER=escrowpay");
+  const isTest = keyKind(key2) === "test";
   const base = String(env.ESCROWPAY_API_BASE || ESCROWPAY_BASE).replace(/\/$/, "");
   async function call2(method, path3, body, { idempotencyKey } = {}) {
     let res;
@@ -2274,7 +2307,7 @@ function createEscrowPayClient(env) {
       res = await fetch(base + path3, {
         method,
         headers: {
-          "X-API-Key": key,
+          "X-API-Key": key2,
           Accept: "application/json",
           ...body ? { "Content-Type": "application/json" } : {},
           ...idempotencyKey ? { "Idempotency-Key": idempotencyKey } : {}
@@ -2486,8 +2519,8 @@ function createEscrowPayPayments(ctx) {
   const { env, config } = ctx;
   const client = createEscrowPayClient(env);
   const { isTest } = client;
-  const key = String(env.ESCROWPAY_API_KEY || "").trim();
-  const kind = keyKind(key);
+  const key2 = String(env.ESCROWPAY_API_KEY || "").trim();
+  const kind = keyKind(key2);
   const blocked = isTest ? null : kind === "publishable" ? "ESCROWPAY_API_KEY is a publishable key (pk_\u2026). Use the secret key (sk_test_\u2026 while testing) from the EscrowPay dashboard \u2192 Developers \u2192 API keys." : kind !== "live" ? "ESCROWPAY_API_KEY doesn\u2019t look like an EscrowPay secret key (it should start with sk_test_ or sk_live_). Copy it from the EscrowPay dashboard \u2192 Developers \u2192 API keys, with no spaces or quotes around it." : String(env.ALLOW_LIVE_PAYMENTS).trim() !== "true" ? "A live EscrowPay key is set, but live payments are locked. Use your test key (sk_test_\u2026) or, once EscrowPay has approved your live account, set ALLOW_LIVE_PAYMENTS = true." : null;
   const guard = /* @__PURE__ */ __name(() => {
     if (blocked) throw Object.assign(new Error(blocked), { definite: false, locked: true });
@@ -2941,13 +2974,13 @@ function createMonnifyIdentity({ env, now }) {
   }
   __name(request, "request");
   async function token() {
-    const key = `${base}|${apiKey}`;
-    if (cachedToken?.key === key && cachedToken.expiresAt > now().getTime() + 6e4) return cachedToken.token;
+    const key2 = `${base}|${apiKey}`;
+    if (cachedToken?.key === key2 && cachedToken.expiresAt > now().getTime() + 6e4) return cachedToken.token;
     const data = await request("/api/v1/auth/login", {
       method: "POST",
       headers: { Authorization: `Basic ${btoa(`${apiKey}:${secretKey}`)}` }
     });
-    cachedToken = { key, token: data.accessToken, expiresAt: now().getTime() + Number(data.expiresIn || 3e3) * 1e3 };
+    cachedToken = { key: key2, token: data.accessToken, expiresAt: now().getTime() + Number(data.expiresIn || 3e3) * 1e3 };
     return cachedToken.token;
   }
   __name(token, "token");
@@ -3093,15 +3126,15 @@ function createFezLogistics(ctx) {
   }
   __name(send, "send");
   async function login({ force = false } = {}) {
-    const key = `${base}|${env.FEZ_USER_ID}`;
-    if (!force && session?.key === key && session.expiresAt > ctx.now().getTime() + 5 * 6e4) return session;
+    const key2 = `${base}|${env.FEZ_USER_ID}`;
+    if (!force && session?.key === key2 && session.expiresAt > ctx.now().getTime() + 5 * 6e4) return session;
     const data = await send("POST", "/user/authenticate", { user_id: env.FEZ_USER_ID, password: env.FEZ_PASSWORD });
     const token = data.authDetails?.authToken;
     const secretKey = env.FEZ_SECRET_KEY || data.orgDetails?.["secret-key"];
     if (!token) throw new Error("Fez login worked but returned no authToken.");
     if (!secretKey) throw new Error("Fez login returned no secret-key; set FEZ_SECRET_KEY.");
     const expiry = parseFezExpiry(data.authDetails?.expireToken);
-    session = { key, token, secretKey, expiresAt: Number.isFinite(expiry) ? expiry : ctx.now().getTime() + 50 * 6e4 };
+    session = { key: key2, token, secretKey, expiresAt: Number.isFinite(expiry) ? expiry : ctx.now().getTime() + 50 * 6e4 };
     return session;
   }
   __name(login, "login");
@@ -3352,8 +3385,8 @@ async function sendEmail(env, { id, to, subject, html: html2, text, tags = [], u
 __name(sendEmail, "sendEmail");
 
 // src/emails/branded.js
-var COLORS = { NAVY: "#0B1B3D", INK: "#1F2A44", MUTED: "#4A5878", GOLD: "#F4B740", BG: "#F4F7FC", LINE: "#DCE3EF", LINK: "#2350B0" };
-var { NAVY, INK, MUTED, GOLD, BG, LINE, LINK } = COLORS;
+var COLORS = { NAVY: "#0B1B3D", INK: "#1F2A44", MUTED: "#4A5878", GOLD: "#F4B740", BG: "#F4F7FC", LINE: "#DCE3EF", LINK: "#2350B0", SKY: "#9DB9F5" };
+var { NAVY, INK, MUTED, BG, LINE, LINK, SKY } = COLORS;
 var esc = /* @__PURE__ */ __name((s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]), "esc");
 var URL_RE = /https?:\/\/[^\s<>"')]+[^\s<>"').,;:!?]/g;
 function buttonLabel(url) {
@@ -3369,6 +3402,14 @@ function buttonLabel(url) {
 __name(buttonLabel, "buttonLabel");
 var emailButton = /* @__PURE__ */ __name((href, label) => `<table role="presentation" cellspacing="0" cellpadding="0" border="0" style="margin:8px 0 4px"><tr>
   <td style="border-radius:10px;background:${NAVY}"><a href="${esc(href)}" style="display:inline-block;padding:13px 22px;font:600 16px Arial,Helvetica,sans-serif;color:#FFFFFF;text-decoration:none;border-radius:10px">${esc(label)}</a></td></tr></table>`, "emailButton");
+var emailHeader = /* @__PURE__ */ __name((site, label = "") => `<tr><td style="background:${NAVY};padding:18px 28px">
+    <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0"><tr>
+      <td width="34" style="width:34px;padding-right:10px;vertical-align:middle"><img src="${esc(site)}/assets/images/brand/email-shield.png" width="32" height="35" alt="" style="display:block;border:0"></td>
+      <td style="vertical-align:middle;font:700 24px Arial,Helvetica,sans-serif;color:#FFFFFF;letter-spacing:-0.3px">Trust<span style="font-weight:400">Gap</span></td>
+      ${label ? `<td align="right" style="vertical-align:middle;font:600 12px Arial,Helvetica,sans-serif;color:${SKY}">${esc(label)}</td>` : ""}
+    </tr></table></td></tr>
+  <tr><td style="height:4px;background:#4F8FD6;background-image:linear-gradient(90deg,#234B7C,#29689D,#40B0E6);font-size:0;line-height:0">&nbsp;</td></tr>
+`, "emailHeader");
 function emailLayout(ctx, { preheader = "", heading = "", body, footer = "" }) {
   const site = ctx.config.siteUrl;
   return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
@@ -3377,9 +3418,7 @@ function emailLayout(ctx, { preheader = "", heading = "", body, footer = "" }) {
 <div style="display:none;max-height:0;overflow:hidden;opacity:0">${esc(preheader)}</div>
 <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="background:${BG}"><tr><td align="center" style="padding:24px 12px">
 <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="max-width:580px;background:#FFFFFF;border-radius:14px;overflow:hidden;border:1px solid ${LINE}">
-  <tr><td style="background:${NAVY};padding:20px 28px;font:700 24px Arial,Helvetica,sans-serif;color:#FFFFFF">Trust<span style="font-weight:400">Gap</span>
-    <span style="float:right;font:600 12px Arial,Helvetica,sans-serif;color:${GOLD};padding-top:8px">\u{1F512} Payment secured</span></td></tr>
-  <tr><td style="height:4px;background:${GOLD};font-size:0;line-height:0">&nbsp;</td></tr>
+${emailHeader(site, "Payment secured")}
   <tr><td style="padding:26px 28px 22px">
     ${heading ? `<h1 style="margin:0 0 14px;font:700 22px/29px Arial,Helvetica,sans-serif;color:${NAVY}">${esc(heading)}</h1>` : ""}
     ${body}
@@ -3558,19 +3597,32 @@ __name(createContext, "createContext");
 init_db();
 init_http();
 var RULES = [
-  { name: "code", method: "POST", path: /^\/api\/auth\/(signup|login)$/, max: 10, seconds: 3600 },
-  { name: "verify", method: "POST", path: /^\/api\/auth\/verify$/, max: 20, seconds: 900 },
+  { name: "code", method: "POST", path: /^\/api\/auth\/(signup|login)$/, max: 120, seconds: 3600 },
+  { name: "verify", method: "POST", path: /^\/api\/auth\/verify$/, max: 200, seconds: 900 },
   { name: "staff-login", method: "POST", path: /^\/api\/(admin|team)\/login$/, max: 20, seconds: 900 },
-  { name: "checkout", method: "POST", path: /^\/api\/deals\/[^/]+\/(accept|pay)$/, max: 40, seconds: 600 },
-  { name: "report", method: "POST", path: /^\/api\/(track\/[^/]+\/(dispute|statement)|seller\/orders\/\d+\/(statement|return-problem)|rider\/[^/]+\/statement)$/, max: 20, seconds: 3600 },
-  { name: "stamp", method: "GET", path: /\/photo-stamp$/, max: 60, seconds: 3600 },
-  { name: "pin", method: "POST", path: /^\/api\/rider\/[^/]+\/(pin|return-pin)$/, max: 30, seconds: 900 },
-  { name: "check-met", method: "POST", path: /^\/api\/check\/met$/, max: 20, seconds: 3600 },
-  { name: "leads", method: "POST", path: /^\/api\/leads$/, max: 6, seconds: 3600 },
-  { name: "assistant", method: "POST", path: /^\/api\/assistant$/, max: 20, seconds: 3600 },
-  { name: "any-post", method: "POST", path: /./, max: 300, seconds: 600 }
+  { name: "checkout", method: "POST", path: /^\/api\/deals\/[^/]+\/(accept|pay)$/, max: 200, seconds: 600 },
+  { name: "report", method: "POST", path: /^\/api\/(track\/[^/]+\/(dispute|statement)|seller\/orders\/\d+\/(statement|return-problem)|rider\/[^/]+\/statement)$/, max: 100, seconds: 3600 },
+  { name: "stamp", method: "GET", path: /\/photo-stamp$/, max: 300, seconds: 3600 },
+  { name: "pin", method: "POST", path: /^\/api\/rider\/[^/]+\/(pin|return-pin)$/, max: 60, seconds: 900 },
+  { name: "check-met", method: "POST", path: /^\/api\/check\/met$/, max: 100, seconds: 3600 },
+  { name: "buyer-request", method: "POST", path: /^\/api\/requests$/, max: 60, seconds: 3600 },
+  { name: "leads", method: "POST", path: /^\/api\/leads$/, max: 60, seconds: 3600 },
+  { name: "assistant", method: "POST", path: /^\/api\/assistant$/, max: 60, seconds: 3600 },
+  { name: "any-post", method: "POST", path: /./, max: 1500, seconds: 600 }
 ];
-async function hit(ctx, key, max, seconds) {
+function connectionKey(ip) {
+  if (!ip.includes(":")) return ip;
+  const [head, tail = ""] = ip.toLowerCase().split("::");
+  const groups = head.split(":").filter(Boolean);
+  if (ip.includes("::")) {
+    const rest = tail.split(":").filter(Boolean);
+    while (groups.length + rest.length < 8) groups.push("0");
+    groups.push(...rest);
+  }
+  return `${groups.slice(0, 4).map((g) => g.replace(/^0+(?=.)/, "")).join(":")}::/64`;
+}
+__name(connectionKey, "connectionKey");
+async function hit(ctx, key2, max, seconds) {
   const now = ctx.now();
   const reset = new Date(now.getTime() + seconds * 1e3).toISOString();
   const row = await first(
@@ -3580,7 +3632,7 @@ async function hit(ctx, key, max, seconds) {
        count = CASE WHEN rate_limits.reset_at <= ? THEN 1 ELSE rate_limits.count + 1 END,
        reset_at = CASE WHEN rate_limits.reset_at <= ? THEN excluded.reset_at ELSE rate_limits.reset_at END
      RETURNING count`,
-    key,
+    key2,
     reset,
     now.toISOString(),
     now.toISOString()
@@ -3593,13 +3645,134 @@ async function enforceLimits(ctx, request, method, path3) {
   if (!ip || !ctx.env?.DB) return;
   for (const rule of RULES) {
     if (rule.method !== method || !rule.path.test(path3)) continue;
-    if (!await hit(ctx, `${rule.name}:${ip}`, rule.max, rule.seconds)) {
+    if (!await hit(ctx, `${rule.name}:${connectionKey(ip)}`, rule.max, rule.seconds)) {
       throw new UserError("Too many requests from this connection. Please wait a few minutes and try again.", 429);
     }
   }
 }
 __name(enforceLimits, "enforceLimits");
 var clearOldLimits = /* @__PURE__ */ __name((ctx) => run(ctx.env, "DELETE FROM rate_limits WHERE reset_at < ?", ctx.now().toISOString()), "clearOldLimits");
+
+// src/core/receipts.js
+init_db();
+init_common();
+
+// src/core/deals.js
+init_db();
+
+// src/lib/photos.js
+init_http();
+var MAX_PHOTOS = 4;
+var MAX_PHOTO_BYTES = 600 * 1024;
+async function parsePhotos(input, max = MAX_PHOTOS) {
+  const list2 = Array.isArray(input) ? input : input ? [input] : [];
+  if (list2.length > max) throw new UserError(`Add up to ${max} photos.`);
+  const photos = [];
+  for (const entry of list2) {
+    const item = entry && typeof entry === "object" ? entry.data : entry;
+    const meta = entry && typeof entry === "object" ? entry : {};
+    const m = /^data:image\/jpeg;base64,([A-Za-z0-9+/=]+)$/.exec(String(item));
+    if (!m) throw new UserError("Each photo must be a JPEG image. Try adding it again.");
+    let bytes;
+    try {
+      bytes = Uint8Array.from(atob(m[1]), (c) => c.charCodeAt(0));
+    } catch {
+      throw new UserError("A photo could not be read. Try adding it again.");
+    }
+    if (bytes.length > MAX_PHOTO_BYTES) throw new UserError("A photo is too large. Try a smaller one.");
+    const clean = stripJpegMetadata(bytes);
+    photos.push({
+      mime: "image/jpeg",
+      data: clean,
+      bytes: clean.length,
+      sha256: await sha256Bytes(clean),
+      phash: /^[0-9a-f]{16}$/.test(String(meta.phash || "")) ? meta.phash : null,
+      source: meta.source === "camera" ? "camera" : "upload",
+      stampToken: meta.source === "camera" ? String(meta.stamp_token || "").slice(0, 300) : null,
+      takenAt: meta.taken_at && !Number.isNaN(new Date(meta.taken_at).getTime()) ? new Date(meta.taken_at).toISOString() : null,
+      cameraInfo: meta.camera_info === true
+    });
+  }
+  return photos;
+}
+__name(parsePhotos, "parsePhotos");
+function stripJpegMetadata(b) {
+  if (b[0] !== 255 || b[1] !== 216) throw new UserError("Each photo must be a JPEG image. Try adding it again.");
+  const out = [b.subarray(0, 2)];
+  let i = 2;
+  let imageData = false;
+  while (i + 4 <= b.length) {
+    if (b[i] !== 255) throw new UserError("A photo is damaged. Try adding it again.");
+    const marker = b[i + 1];
+    if (marker === 218) {
+      out.push(b.subarray(i));
+      imageData = true;
+      break;
+    }
+    const len = b[i + 2] << 8 | b[i + 3];
+    if (len < 2 || i + 2 + len > b.length) throw new UserError("A photo is damaged. Try adding it again.");
+    if (marker !== 225 && marker !== 237 && marker !== 254) out.push(b.subarray(i, i + 2 + len));
+    i += 2 + len;
+  }
+  if (!imageData) throw new UserError("A photo is damaged. Try adding it again.");
+  const size = out.reduce((n, p2) => n + p2.length, 0);
+  const clean = new Uint8Array(size);
+  let at = 0;
+  for (const p2 of out) {
+    clean.set(p2, at);
+    at += p2.length;
+  }
+  return clean;
+}
+__name(stripJpegMetadata, "stripJpegMetadata");
+async function sha256Bytes(bytes) {
+  const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes));
+  return [...digest].map((x) => x.toString(16).padStart(2, "0")).join("");
+}
+__name(sha256Bytes, "sha256Bytes");
+var EVIDENCE_LINK_HOURS = 2;
+var photoUrls = /* @__PURE__ */ __name((ctx, deal, rows) => rows.map((p2) => `${ctx.config.apiUrl}/api/deals/${encodeURIComponent(deal.token)}/photos/${p2.position}?v=${p2.sha256.slice(0, 10)}`), "photoUrls");
+
+// src/core/promo.js
+init_db();
+init_common();
+var normaliseCode = /* @__PURE__ */ __name((v) => String(v ?? "").trim().toUpperCase().replace(/\s+/g, ""), "normaliseCode");
+async function checkPromo(ctx, input) {
+  const code = normaliseCode(input);
+  if (!code) return null;
+  const p2 = ctx.config.promo;
+  if (!p2.code || code !== p2.code) throw new UserError("That code isn\u2019t valid. Check it and try again.");
+  if (p2.endsAt && ctx.now() > p2.endsAt) throw new UserError("This early-access code has expired.");
+  const used = await first(ctx.env, `SELECT
+      (SELECT COUNT(*) FROM deals WHERE promo_code = ? AND status NOT IN ('expired', 'cancelled', 'replaced'))
+    + (SELECT COUNT(*) FROM orders WHERE promo_code = ? AND status NOT IN ('awaiting_payment', 'cancelled')) AS n`, code, code);
+  if (used.n >= p2.maxUses) throw new UserError("This early-access offer has been fully used.");
+  return code;
+}
+__name(checkPromo, "checkPromo");
+async function checkSellerPromo(ctx, seller, input, revising = null) {
+  const code = await checkPromo(ctx, input);
+  if (!code) return null;
+  const used = await first(
+    ctx.env,
+    "SELECT id FROM deals WHERE seller_id = ? AND promo_code = ? AND status NOT IN ('expired', 'cancelled', 'replaced') AND id IS NOT ?",
+    seller.id,
+    code,
+    revising
+  );
+  if (used) throw new UserError("You have already used your early-access code on another link.");
+  return code;
+}
+__name(checkSellerPromo, "checkSellerPromo");
+async function buyerPromoUses(ctx, phone, code) {
+  return (await first(
+    ctx.env,
+    "SELECT COUNT(*) n FROM orders WHERE buyer_phone = ? AND promo_code = ? AND status NOT IN ('awaiting_payment', 'cancelled')",
+    phone,
+    code
+  )).n;
+}
+__name(buyerPromoUses, "buyerPromoUses");
 
 // src/core/referrals.js
 init_db();
@@ -3714,6 +3887,1896 @@ async function topReferrers(ctx, limit2 = 10) {
     FROM referrals r JOIN sellers s ON s.id = r.referrer_id GROUP BY s.id ORDER BY active DESC, invited DESC LIMIT ?`, limit2);
 }
 __name(topReferrers, "topReferrers");
+
+// src/lib/terms.js
+init_crypto();
+
+// src/lib/money.js
+function nairaToKobo(input) {
+  const s = String(input ?? "").replace(/[,\s₦]/g, "");
+  if (!/^\d+(\.\d{1,2})?$/.test(s)) return null;
+  const [whole, frac = ""] = s.split(".");
+  return Number(whole) * 100 + Number(frac.padEnd(2, "0"));
+}
+__name(nairaToKobo, "nairaToKobo");
+function formatNaira(kobo) {
+  const naira2 = kobo / 100;
+  return "\u20A6" + naira2.toLocaleString("en-NG", {
+    minimumFractionDigits: kobo % 100 ? 2 : 0,
+    maximumFractionDigits: 2
+  });
+}
+__name(formatNaira, "formatNaira");
+function platformFee(itemPriceKobo, fee) {
+  const tier = fee.tierKobo || Infinity;
+  const above = Math.max(0, itemPriceKobo - tier);
+  const raw = ((itemPriceKobo - above) * fee.percent + above * (fee.percentAbove ?? fee.percent)) / 100;
+  const pf = Math.max(fee.minKobo, Math.round(raw / 100) * 100);
+  return fee.maxKobo ? Math.min(fee.maxKobo, pf) : pf;
+}
+__name(platformFee, "platformFee");
+var halfFee = /* @__PURE__ */ __name((feeKobo) => Math.round(feeKobo / 200) * 100, "halfFee");
+function processingCost(paymentKobo, payoutKobo, pc) {
+  const tier = pc.tierKobo || Infinity;
+  let pct = (Math.min(paymentKobo, tier) * pc.percent + Math.max(0, paymentKobo - tier) * (pc.percentAbove ?? pc.percent)) / 100;
+  if (pc.capKobo) pct = Math.min(pct, pc.capKobo);
+  const payout = payoutKobo > 0 ? pc.payoutTierKobo && payoutKobo > pc.payoutTierKobo ? pc.payoutLargeKobo : pc.payoutSmallKobo : 0;
+  return Math.round(pct) + (pc.fixedKobo || 0) + (payout || 0);
+}
+__name(processingCost, "processingCost");
+function refundFee(amountKobo, rf) {
+  if (!(amountKobo > 0) || !rf) return 0;
+  const fee = rf.tierKobo && amountKobo > rf.tierKobo ? rf.largeKobo : rf.smallKobo;
+  return Math.min(fee || 0, amountKobo);
+}
+__name(refundFee, "refundFee");
+function deliveryPrice(courierKobo, margin) {
+  if (!margin?.percent && !margin?.minKobo) return courierKobo;
+  let m = Math.round(courierKobo * (margin.percent || 0) / 100);
+  if (margin.capKobo) m = Math.min(m, margin.capKobo);
+  if (margin.minKobo) m = Math.max(m, margin.minKobo);
+  return Math.ceil((courierKobo + m) / 100) * 100;
+}
+__name(deliveryPrice, "deliveryPrice");
+function disputeFee(itemPriceKobo, d) {
+  if (!d?.maxKobo) return 0;
+  return Math.min(d.maxKobo, Math.max(d.minKobo, Math.round(itemPriceKobo * d.percent / 100 / 100) * 100));
+}
+__name(disputeFee, "disputeFee");
+var buyerPart = /* @__PURE__ */ __name((payer, amount) => payer === "buyer" ? amount : payer === "split" ? Math.ceil(amount / 200) * 100 : 0, "buyerPart");
+function splitCharges({ itemPrice, deliveryFee, deliveryPayer, feePayer, platformFee: pf, processingFee: pr }) {
+  const buyerDelivery = buyerPart(deliveryPayer, deliveryFee);
+  const buyerPlatformShare = buyerPart(feePayer, pf);
+  const buyerProcessingShare = buyerPart(feePayer, pr);
+  const buyerFeeShare = buyerPlatformShare + buyerProcessingShare;
+  return {
+    itemPrice,
+    deliveryFee,
+    platformFee: pf,
+    processingFee: pr,
+    buyerPlatformShare,
+    buyerProcessingShare,
+    buyerFeeShare,
+    sellerFeeShare: pf + pr - buyerFeeShare,
+    buyerDelivery,
+    sellerDelivery: deliveryFee - buyerDelivery,
+    buyerTotal: itemPrice + buyerDelivery + buyerFeeShare,
+    sellerPayout: itemPrice - (deliveryFee - buyerDelivery) - (pf + pr - buyerFeeShare)
+  };
+}
+__name(splitCharges, "splitCharges");
+
+// src/lib/terms.js
+var TERMS_VERSION = "2026-10-pilot-1";
+var TOS_VERSION = "2026-11-06";
+var TOS_DOCUMENTS = {
+  seller: ["legal/terms.html", "legal/seller-terms.html", "legal/privacy.html"],
+  buyer: ["legal/terms.html", "legal/disputes.html", "legal/privacy.html"]
+};
+var yes = /* @__PURE__ */ __name((v) => v === true || v === "yes", "yes");
+var acceptedTerms = /* @__PURE__ */ __name((input) => yes(input?.terms_accepted), "acceptedTerms");
+var RULES2 = /* @__PURE__ */ __name((deal) => [
+  "Your payment is held by TrustGap. The seller is not paid until the item is delivered and the inspection period ends.",
+  "Check the item at the door. Only give the rider your 4-digit delivery PIN if it matches this description.",
+  `After delivery you have ${deal.inspection_hours % 24 === 0 && deal.inspection_hours > 24 ? `${deal.inspection_hours / 24} days` : `${deal.inspection_hours} hours`} (set by the seller for this deal) to report a hidden problem. If you report nothing, the payment is expected to be released to the seller when that time ends. A report holds it for review.`,
+  `If the seller does not hand the item to the courier within ${deal.delivery_days} day(s), you get a full refund.`,
+  "Every refund is sent minus the bank transfer fee: \u20A640, or \u20A670 for a refund above \u20A650,000.",
+  "Wrong, fake, damaged or not-as-described item: the item goes back to the seller and you get a full refund.",
+  "If you refuse a correct item, the cost of delivery and return may be deducted from your refund. Every deduction is shown to you in writing.",
+  "Disputes are decided by TrustGap staff using evidence from both sides and the courier. You can appeal once by replying to the decision.",
+  ...deal.dispute_fee ? [`If TrustGap decides a dispute, whoever is found at fault (buyer or seller) pays a dispute fee of ${formatNaira(deal.dispute_fee)}. No fee is charged when the courier is at fault or no one is.`] : []
+], "RULES");
+async function snapshotTerms(deal, seller, photoHashes = [], promo = null, acknowledgedAt = null, tosAcceptedAt = null) {
+  const terms = {
+    version: TERMS_VERSION,
+    deal_token: deal.token,
+    seller: { business_name: seller.business_name, identity_verified: Boolean(seller.identity_verified_at) },
+    item: {
+      title: deal.item_title,
+      description: deal.item_description,
+      condition: deal.item_condition,
+      quantity: deal.quantity,
+      photos_sha256: photoHashes
+    },
+    money: {
+      item_price: deal.item_price,
+      delivery_fee: deal.delivery_fee,
+      delivery_payer: deal.delivery_payer,
+      dispute_fee: deal.dispute_fee || 0,
+      platform_fee: deal.platform_fee,
+      processing_fee: deal.processing_fee,
+      fee_payer: deal.fee_payer,
+      promo_code: promo?.code || deal.promo_code || null,
+      promo_discount: promo?.discount || 0,
+      buyer_total: deal.buyer_total - (promo?.discount || 0)
+    },
+    delivery: {
+      address: deal.delivery_address,
+      landmark: deal.delivery_landmark,
+      state: deal.delivery_state,
+      ships_from: deal.pickup_state,
+      ship_within_days: deal.delivery_days,
+      weight_kg: deal.weight_kg
+    },
+    inspection_hours: deal.inspection_hours,
+    rules: RULES2(deal),
+    // The change-of-mind notice the buyer accepted in a pop-up before continuing (exact wording).
+    buyer_acknowledgement: acknowledgedAt && { text: fillConsent("buyer", deal.delivery_fee, deal.dispute_fee), at: acknowledgedAt },
+    // The buyer ticked "I agree to the TrustGap Terms of Service" in step 1.
+    terms_of_service: tosAcceptedAt && { version: TOS_VERSION, documents: TOS_DOCUMENTS.buyer, at: tosAcceptedAt }
+  };
+  const json2 = JSON.stringify(terms);
+  return { json: json2, hash: await sha256Hex(json2) };
+}
+__name(snapshotTerms, "snapshotTerms");
+var CONSENTS = {
+  seller: {
+    title: "One last check before you send the link",
+    body: "Thank you for selling safely. Please make sure the item is in good condition, exactly as you agreed with the buyer. If the buyer reports a problem and TrustGap finds the item wasn\u2019t as described, the buyer is refunded and you pay for the delivery there and back: twice the delivery fee ({fee}), plus the dispute fee ({dispute}). An honest, careful description protects you too.",
+    confirm: "Yes, the item is as agreed"
+  },
+  buyer: {
+    title: "Before you pay: one important thing",
+    body: "We want this deal to go well for you. If the item arrives wrong, damaged, fake or not as described, you get a full refund and we\u2019ll help you through it. But once you pay, the seller sends the item, so if you change your mind, or refuse an item that matches this description, the delivery there and back is paid from your refund: twice the delivery fee ({fee}), plus the dispute fee ({dispute}) if TrustGap has to decide it. If you\u2019re unsure about anything, ask the seller first. It\u2019s completely fine to wait.",
+    confirm: "I understand. Continue"
+  }
+};
+var fillConsentBody = /* @__PURE__ */ __name((body, deliveryFeeKobo, disputeFeeKobo = 0) => (disputeFeeKobo ? body.replace("{dispute}", formatNaira(disputeFeeKobo)) : body.replace(/, plus the dispute fee \(\{dispute\}\)( if TrustGap has to decide it)?/, "")).replace("{fee}", formatNaira(2 * deliveryFeeKobo)), "fillConsentBody");
+var fillConsent = /* @__PURE__ */ __name((who, deliveryFeeKobo, disputeFeeKobo = 0) => `${CONSENTS[who].title} ${fillConsentBody(CONSENTS[who].body, deliveryFeeKobo, disputeFeeKobo)}`, "fillConsent");
+
+// src/core/deals.js
+init_crypto();
+
+// src/lib/states.js
+var STATES = [
+  "Abia",
+  "Adamawa",
+  "Akwa Ibom",
+  "Anambra",
+  "Bauchi",
+  "Bayelsa",
+  "Benue",
+  "Borno",
+  "Cross River",
+  "Delta",
+  "Ebonyi",
+  "Edo",
+  "Ekiti",
+  "Enugu",
+  "FCT",
+  "Gombe",
+  "Imo",
+  "Jigawa",
+  "Kaduna",
+  "Kano",
+  "Katsina",
+  "Kebbi",
+  "Kogi",
+  "Kwara",
+  "Lagos",
+  "Nasarawa",
+  "Niger",
+  "Ogun",
+  "Ondo",
+  "Osun",
+  "Oyo",
+  "Plateau",
+  "Rivers",
+  "Sokoto",
+  "Taraba",
+  "Yobe",
+  "Zamfara"
+];
+var ALIASES = { abuja: "FCT", "federal capital territory": "FCT", "fct abuja": "FCT", "abuja fct": "FCT", nassarawa: "Nasarawa" };
+function normaliseState(input) {
+  const s = String(input ?? "").trim().toLowerCase().replace(/\s+state$/, "").replace(/\s+/g, " ");
+  if (!s) return null;
+  if (ALIASES[s]) return ALIASES[s];
+  return STATES.find((st) => st.toLowerCase() === s) || null;
+}
+__name(normaliseState, "normaliseState");
+
+// src/lib/eta.js
+var LAGOS_OFFSET = 60 * 6e4;
+var DAY = 24 * 60 * 6e4;
+var lagosDay = /* @__PURE__ */ __name((d) => new Date(d.getTime() + LAGOS_OFFSET).getUTCDay(), "lagosDay");
+function addWorkingDays(d, n) {
+  let t = new Date(d);
+  let left = n;
+  while (left > 0) {
+    t = new Date(t.getTime() + DAY);
+    if (![0, 6].includes(lagosDay(t))) left--;
+  }
+  return t;
+}
+__name(addWorkingDays, "addWorkingDays");
+var addHours2 = /* @__PURE__ */ __name((d, h) => new Date(d.getTime() + h * 60 * 6e4), "addHours");
+function transit(config, sameState, from) {
+  const t = config.eta;
+  return sameState ? [addHours2(from, t.sameStateHours[0]), addHours2(from, t.sameStateHours[1])] : [addWorkingDays(from, t.otherStateWorkingDays[0]), addWorkingDays(from, t.otherStateWorkingDays[1])];
+}
+__name(transit, "transit");
+function transitLabel(config, sameState) {
+  const t = config.eta;
+  if (sameState) {
+    const [a2, b2] = t.sameStateHours.map((h) => h / 24);
+    return `${a2}\u2013${b2} days after pickup within the state, up to ${t.sameStateRemoteHours / 24} for remote areas`;
+  }
+  const [a, b] = t.otherStateWorkingDays;
+  return `${a}\u2013${b} working days after pickup to another state`;
+}
+__name(transitLabel, "transitLabel");
+function deliveryEstimate(config, now, deal, order = null) {
+  if (order && (order.delivered_at || !["paid", "shipping"].includes(order.status))) return null;
+  const sameState = deal.pickup_state === (order?.delivery_state || deal.delivery_state);
+  let basis;
+  let early;
+  let late;
+  if (order?.picked_up_at) {
+    basis = "pickup";
+    [early, late] = transit(config, sameState, new Date(order.picked_up_at));
+  } else if (order?.dispatched_at) {
+    basis = "booked";
+    const booked = new Date(order.dispatched_at);
+    early = transit(config, sameState, booked)[0];
+    late = transit(config, sameState, addWorkingDays(booked, 1))[1];
+  } else if (order?.paid_at) {
+    basis = "paid";
+    early = transit(config, sameState, new Date(order.paid_at))[0];
+    late = transit(config, sameState, new Date(order.ship_by))[1];
+  } else {
+    basis = "quote";
+    early = transit(config, sameState, now)[0];
+    late = transit(config, sameState, addHours2(now, (deal.delivery_days || 1) * 24))[1];
+  }
+  if (late < now) late = addHours2(now, 24);
+  if (early < now) early = now;
+  return {
+    earliest: early.toISOString(),
+    latest: late.toISOString(),
+    basis,
+    same_state: sameState,
+    transit: transitLabel(config, sameState),
+    busy: Boolean(config.eta.busyUntil && now <= config.eta.busyUntil)
+  };
+}
+__name(deliveryEstimate, "deliveryEstimate");
+var fmt = /* @__PURE__ */ __name((d) => new Date(d).toLocaleDateString("en-NG", { timeZone: "Africa/Lagos", weekday: "short", day: "numeric", month: "short" }), "fmt");
+function estimateText(eta) {
+  if (!eta) return "";
+  const a = fmt(eta.earliest);
+  const b = fmt(eta.latest);
+  return a === b ? a : `${a} \u2013 ${b}`;
+}
+__name(estimateText, "estimateText");
+
+// src/core/deals.js
+init_common();
+
+// src/core/badge.js
+init_common();
+var BADGE_LEVELS = [
+  { level: 1, name: "Verified seller", completed: 0 },
+  { level: 2, name: "Trusted seller", completed: 5 },
+  { level: 3, name: "Top seller", completed: 25 }
+];
+var cleanRecord = /* @__PURE__ */ __name((h) => h.decided_against * 20 <= h.completed, "cleanRecord");
+function badgeFor(config, seller, history) {
+  const h = { completed: history?.completed || 0, decided_against: history?.decided_against || 0 };
+  if (!identityOk(config, seller) || seller.suspended_at) return { level: 0, name: null, verified_by: null, next: null };
+  const earned = BADGE_LEVELS.filter((l) => l.completed <= h.completed && (l.level === 1 || cleanRecord(h)));
+  const now = earned[earned.length - 1];
+  const nextLevel = BADGE_LEVELS.find((l) => l.level === now.level + 1);
+  return {
+    level: now.level,
+    name: now.name,
+    // What was checked: a registered business's CAC record, or a person's ID.
+    verified_by: seller.seller_type === "business" && seller.verified_business_name ? "business" : "id",
+    verified_business_name: seller.seller_type === "business" ? seller.verified_business_name || null : null,
+    next: nextLevel ? { name: nextLevel.name, completed_target: nextLevel.completed, completed_needed: Math.max(0, nextLevel.completed - h.completed), record_ok: cleanRecord(h) } : null
+  };
+}
+__name(badgeFor, "badgeFor");
+
+// src/core/seller-photos.js
+init_db();
+
+// src/lib/photo-store.js
+init_db();
+var PHOTO_TABLES = ["deal_photos", "dispute_photos", "template_photos", "seller_photos"];
+var key = /* @__PURE__ */ __name((sha256) => `photos/${sha256}`, "key");
+var BATCH = 10;
+async function photoBytes(env, row) {
+  if (!row) return null;
+  if (!row.in_r2) return row.data;
+  const obj = await env.PHOTOS?.get(key(row.sha256));
+  return obj ? obj.arrayBuffer() : null;
+}
+__name(photoBytes, "photoBytes");
+async function photoDataUrl(env, row) {
+  const bytes = await photoBytes(env, row);
+  if (!bytes) return null;
+  const u = new Uint8Array(bytes);
+  let s = "";
+  for (let i = 0; i < u.length; i += 32768) s += String.fromCharCode(...u.subarray(i, i + 32768));
+  return `data:${row.mime};base64,${btoa(s)}`;
+}
+__name(photoDataUrl, "photoDataUrl");
+async function movePhotosToR2(env) {
+  if (!env.PHOTOS) return 0;
+  let moved = 0;
+  for (const table of PHOTO_TABLES) {
+    const rows = await all(env, `SELECT rowid AS rid, mime, data, sha256 FROM ${table} WHERE in_r2 = 0 AND sha256 IS NOT NULL AND length(data) > 0 LIMIT ${BATCH}`);
+    for (const r of rows) {
+      await env.PHOTOS.put(key(r.sha256), r.data, { httpMetadata: { contentType: r.mime } });
+      await run(env, `UPDATE ${table} SET data = X'', in_r2 = 1 WHERE rowid = ? AND in_r2 = 0`, r.rid);
+      moved++;
+    }
+  }
+  return moved;
+}
+__name(movePhotosToR2, "movePhotosToR2");
+async function photoKeys(env, sql, ...args) {
+  if (!env.PHOTOS) return [];
+  return (await all(env, sql, ...args)).filter((r) => r.in_r2).map((r) => r.sha256);
+}
+__name(photoKeys, "photoKeys");
+async function dropUnusedPhotos(env, shas) {
+  if (!env.PHOTOS) return 0;
+  let dropped = 0;
+  for (const sha of new Set(shas.filter(Boolean))) {
+    const used = await first(
+      env,
+      PHOTO_TABLES.map((t) => `SELECT 1 FROM ${t} WHERE sha256 = ?`).join(" UNION ALL ") + " LIMIT 1",
+      ...PHOTO_TABLES.map(() => sha)
+    );
+    if (!used) {
+      await env.PHOTOS.delete(key(sha));
+      dropped++;
+    }
+  }
+  return dropped;
+}
+__name(dropUnusedPhotos, "dropUnusedPhotos");
+
+// src/core/seller-photos.js
+init_common();
+var MAX_SELLER_PHOTO_BYTES = 200 * 1024;
+var UPLOADS_PER_DAY = 5;
+var REJECT_REASONS = {
+  not_yours: "It looks like another business\u2019s logo or someone else\u2019s photo.",
+  unclear: "It\u2019s too blurry, dark or small to make out.",
+  contact: "It shows contact or bank details (phone number, account number, social handle).",
+  unsuitable: "It isn\u2019t suitable for a public profile."
+};
+var sellerPhotoUrl = /* @__PURE__ */ __name((ctx, seller, photo) => ctx.config.sellerPhotos && seller.photo_id && photo ? `${ctx.config.apiUrl}/api/sellers/photos/${seller.photo_id}?v=${photo.sha256.slice(0, 10)}` : null, "sellerPhotoUrl");
+async function publicSellerPhoto(ctx, seller) {
+  if (!ctx.config.sellerPhotos || !seller.photo_id) return null;
+  const p2 = await first(ctx.env, "SELECT sha256 FROM seller_photos WHERE id = ? AND status = 'approved'", seller.photo_id);
+  return sellerPhotoUrl(ctx, seller, p2);
+}
+__name(publicSellerPhoto, "publicSellerPhoto");
+async function sellerPhotoView(ctx, seller) {
+  const live = seller.photo_id ? await first(ctx.env, "SELECT id, sha256 FROM seller_photos WHERE id = ? AND status = 'approved'", seller.photo_id) : null;
+  const latest = await first(ctx.env, "SELECT * FROM seller_photos WHERE seller_id = ? AND status IN ('pending', 'rejected') ORDER BY id DESC LIMIT 1", seller.id);
+  return {
+    on: ctx.config.sellerPhotos,
+    url: sellerPhotoUrl(ctx, seller, live),
+    pending: latest?.status === "pending" ? { preview: await photoDataUrl(ctx.env, latest), created_at: latest.created_at } : null,
+    rejected: latest?.status === "rejected" && (!live || latest.id > live.id) ? { reason: REJECT_REASONS[latest.reject_reason] || latest.reject_reason, at: latest.reviewed_at } : null
+  };
+}
+__name(sellerPhotoView, "sellerPhotoView");
+async function uploadSellerPhoto(ctx, seller, input) {
+  if (!ctx.config.sellerPhotos) throw new UserError("Profile photos aren\u2019t available yet.", 403);
+  if (!await hit(ctx, `seller-photo:${seller.id}`, UPLOADS_PER_DAY, 86400)) throw new UserError("You\u2019ve changed your photo a lot today. Please try again tomorrow.", 429);
+  const [photo] = await parsePhotos(input.photo, 1);
+  if (!photo) throw new UserError("Choose a photo first.");
+  if (photo.bytes > MAX_SELLER_PHOTO_BYTES) throw new UserError("That photo is too large. Try another one.");
+  const now = iso(ctx.now());
+  await run(ctx.env, "UPDATE seller_photos SET status = 'replaced' WHERE seller_id = ? AND status = 'pending'", seller.id);
+  await insert(ctx.env, "seller_photos", { seller_id: seller.id, status: "pending", mime: photo.mime, data: photo.data, sha256: photo.sha256, bytes: photo.bytes, created_at: now });
+  return sellerPhotoView(ctx, seller);
+}
+__name(uploadSellerPhoto, "uploadSellerPhoto");
+async function removeSellerPhoto(ctx, seller) {
+  await run(ctx.env, "UPDATE seller_photos SET status = 'removed' WHERE seller_id = ? AND status IN ('pending', 'approved')", seller.id);
+  await run(ctx.env, "UPDATE sellers SET photo_id = NULL WHERE id = ?", seller.id);
+  return sellerPhotoView(ctx, { ...seller, photo_id: null });
+}
+__name(removeSellerPhoto, "removeSellerPhoto");
+async function photosToReview(ctx) {
+  const rows = await all(ctx.env, `SELECT p.*, s.business_name, s.full_name, s.seller_type, s.verified_business_name, s.identity_verified_at, s.photo_id
+    FROM seller_photos p JOIN sellers s ON s.id = p.seller_id WHERE p.status = 'pending' ORDER BY p.id LIMIT 30`);
+  return {
+    reasons: REJECT_REASONS,
+    photos: await Promise.all(rows.map(async (p2) => ({
+      id: p2.id,
+      seller_id: p2.seller_id,
+      business_name: p2.business_name,
+      full_name: p2.full_name,
+      seller_type: p2.seller_type || "individual",
+      verified_business_name: p2.verified_business_name,
+      identity_verified: Boolean(p2.identity_verified_at),
+      replaces_live: Boolean(p2.photo_id),
+      created_at: p2.created_at,
+      preview: await photoDataUrl(ctx.env, p2)
+    })))
+  };
+}
+__name(photosToReview, "photosToReview");
+async function reviewSellerPhoto(ctx, id, { approve, reason }, who) {
+  const p2 = await first(ctx.env, "SELECT * FROM seller_photos WHERE id = ?", Number(id));
+  if (!p2 || p2.status !== "pending") throw new UserError("This photo has already been dealt with, or was replaced.", 409);
+  if (!approve && !REJECT_REASONS[reason]) throw new UserError("Choose why the photo is declined.");
+  const now = iso(ctx.now());
+  const by = who?.name || "admin";
+  if (approve) {
+    await run(ctx.env, "UPDATE seller_photos SET status = 'replaced' WHERE seller_id = ? AND status = 'approved'", p2.seller_id);
+    await run(ctx.env, "UPDATE seller_photos SET status = 'approved', reviewed_by = ?, reviewed_at = ? WHERE id = ?", by, now, p2.id);
+    await run(ctx.env, "UPDATE sellers SET photo_id = ? WHERE id = ?", p2.id, p2.seller_id);
+  } else {
+    await run(ctx.env, "UPDATE seller_photos SET status = 'rejected', reject_reason = ?, reviewed_by = ?, reviewed_at = ? WHERE id = ?", reason, by, now, p2.id);
+  }
+  await insert(ctx.env, "notifications", {
+    seller_id: p2.seller_id,
+    kind: "service",
+    title: approve ? "Your profile photo is live" : "Your profile photo wasn\u2019t approved",
+    body: approve ? "Buyers now see it on your payment links, next to your verified name and TrustGap badge." : `${REJECT_REASONS[reason]} Please add a different one in Settings.`,
+    link_url: `${ctx.config.siteUrl}/seller/settings.html#photo`,
+    created_at: now
+  });
+  return { ok: true };
+}
+__name(reviewSellerPhoto, "reviewSellerPhoto");
+async function servePhoto(ctx, id) {
+  const p2 = await first(ctx.env, "SELECT p.mime, p.data, p.sha256, p.in_r2 FROM seller_photos p JOIN sellers s ON s.photo_id = p.id WHERE p.id = ? AND p.status = 'approved'", Number(id));
+  return ctx.config.sellerPhotos ? p2 : null;
+}
+__name(servePhoto, "servePhoto");
+
+// src/core/profiles.js
+init_db();
+init_common();
+var HANDLE_CHANGES_PER_DAY = 3;
+var RESERVED = /* @__PURE__ */ new Set([
+  "admin",
+  "api",
+  "app",
+  "buyer",
+  "buyers",
+  "check",
+  "help",
+  "login",
+  "pay",
+  "receipt",
+  "request",
+  "rider",
+  "seller",
+  "sellers",
+  "settings",
+  "signup",
+  "staff",
+  "team",
+  "track",
+  "verify",
+  "www",
+  "mail",
+  "escrow",
+  "refund",
+  "refunds"
+]);
+var LOOKS_OFFICIAL = /trust.?gap|official|support|customer.?care|helpdesk|verif/;
+var cleanHandle = /* @__PURE__ */ __name((h) => str(h).toLowerCase().replace(/^@+/, "").replace(/^.*\/s\//, ""), "cleanHandle");
+var profileUrl = /* @__PURE__ */ __name((ctx, handle2) => `${ctx.config.siteUrl}/s/${handle2}`, "profileUrl");
+function profileView(ctx, seller) {
+  const can = identityOk(ctx.config, seller);
+  return {
+    on: ctx.config.trustProfiles,
+    can,
+    why_not: can ? null : "Verify your identity first. Profiles are for verified sellers only.",
+    handle: seller.profile_handle || null,
+    url: seller.profile_handle ? profileUrl(ctx, seller.profile_handle) : null,
+    suggestion: seller.profile_handle ? null : suggest(seller.business_name)
+  };
+}
+__name(profileView, "profileView");
+var suggest = /* @__PURE__ */ __name((name) => {
+  const s = str(name).toLowerCase().replace(/[^a-z0-9]+/g, "").slice(0, 24);
+  return s.length >= 3 && !RESERVED.has(s) && !LOOKS_OFFICIAL.test(s) ? s : null;
+}, "suggest");
+function checkHandle(handle2) {
+  if (!/^[a-z0-9][a-z0-9._]{1,28}[a-z0-9]$/.test(handle2) || /[._]{2}/.test(handle2)) {
+    throw new UserError("Use 3 to 30 letters or numbers. A dot or underscore is fine in the middle.");
+  }
+  if (RESERVED.has(handle2) || LOOKS_OFFICIAL.test(handle2)) throw new UserError("That name is kept for TrustGap. Try your business name.");
+  if (/\d{7,}/.test(handle2.replace(/[._]/g, ""))) throw new UserError("Leave phone numbers out of your profile name.");
+}
+__name(checkHandle, "checkHandle");
+async function setHandle(ctx, seller, input) {
+  if (!ctx.config.trustProfiles) throw new UserError("Trust profiles aren\u2019t available yet.", 403);
+  if (!identityOk(ctx.config, seller)) throw new UserError("Verify your identity first. Profiles are for verified sellers only.", 403);
+  const handle2 = cleanHandle(input.handle);
+  if (handle2 === (seller.profile_handle || "")) return { profile: profileView(ctx, seller) };
+  if (handle2) checkHandle(handle2);
+  if (!await hit(ctx, `profile-handle:${seller.id}`, HANDLE_CHANGES_PER_DAY, 86400)) {
+    throw new UserError("You\u2019ve changed your profile name a lot today. Please try again tomorrow.", 429);
+  }
+  if (handle2 && await first(ctx.env, "SELECT id FROM sellers WHERE profile_handle = ? AND id != ?", handle2, seller.id)) {
+    throw new UserError("Another seller has that name. Try another one.", 409);
+  }
+  await run(ctx.env, "UPDATE sellers SET profile_handle = ?, profile_handle_set_at = ? WHERE id = ?", handle2 || null, iso(ctx.now()), seller.id);
+  return { profile: profileView(ctx, { ...seller, profile_handle: handle2 || null }) };
+}
+__name(setHandle, "setHandle");
+var sellerProfileUrl = /* @__PURE__ */ __name((ctx, seller) => ctx.config.trustProfiles && seller.profile_handle && identityOk(ctx.config, seller) && !seller.suspended_at ? profileUrl(ctx, seller.profile_handle) : null, "sellerProfileUrl");
+async function publicProfile(ctx, rawHandle) {
+  const handle2 = cleanHandle(rawHandle);
+  if (!ctx.config.trustProfiles || !handle2) return { found: false };
+  const seller = await first(ctx.env, "SELECT * FROM sellers WHERE profile_handle = ?", handle2);
+  if (!seller || !identityOk(ctx.config, seller)) return { found: false };
+  if (seller.suspended_at) return { found: true, paused: true, handle: handle2 };
+  const history = await sellerHistoryFor(ctx, seller);
+  const receipts = ctx.config.statusReceipts ? await all(ctx.env, "SELECT receipt_code, receipt_item, delivery_state, closed_at FROM orders WHERE seller_id = ? AND receipt_code IS NOT NULL AND status = 'completed' ORDER BY closed_at DESC LIMIT 6", seller.id) : [];
+  return {
+    found: true,
+    handle: handle2,
+    url: profileUrl(ctx, handle2),
+    // "Buy from …": a buyer request that goes straight to this seller (when buyer requests are on).
+    request_url: ctx.config.buyerRequests ? `${ctx.config.siteUrl}/request.html?to=${handle2}` : null,
+    business_name: seller.business_name,
+    seller_type: seller.seller_type,
+    // Only a business's CAC-registered name; an individual's legal name stays private.
+    registered_name: seller.seller_type === "business" ? seller.verified_business_name || null : null,
+    badge: badgeFor(ctx.config, seller, history),
+    photo_url: await publicSellerPhoto(ctx, seller),
+    since: seller.created_at,
+    record: {
+      completed: history.completed,
+      paid_orders: history.paid_orders,
+      disputes: history.disputes,
+      decided_against: history.decided_against
+    },
+    receipts: receipts.map((r) => ({ code: prettyCode(r.receipt_code), url: receiptUrl(ctx, r.receipt_code), item: r.receipt_item, state: r.delivery_state, completed_at: r.closed_at }))
+  };
+}
+__name(publicProfile, "publicProfile");
+
+// src/core/templates.js
+init_db();
+init_common();
+var MAX_TEMPLATES = 50;
+var PAYERS = ["buyer", "seller", "split"];
+function templateFields(ctx, input) {
+  const itemPrice = nairaToKobo(input.item_price);
+  if (itemPrice == null || itemPrice < 500 * 100) throw new UserError("Price must be at least \u20A6500.");
+  const itemCondition = str(input.item_condition);
+  if (!CONDITIONS.includes(itemCondition)) throw new UserError("Choose the item condition.");
+  const quantity = Number(input.quantity || 1);
+  if (!Number.isInteger(quantity) || quantity < 1 || quantity > 100) throw new UserError("Quantity must be 1 to 100.");
+  const pickupState = normaliseState(input.pickup_state);
+  if (!pickupState) throw new UserError("Enter the state you ship from (one of the 36 states or FCT).");
+  const weightKg = Math.ceil(Number(input.weight_kg ?? 1));
+  if (!Number.isFinite(weightKg) || weightKg < 1 || weightKg > 100) throw new UserError("Parcel weight must be 1 to 100 kg.");
+  const deliveryDays = Number(input.delivery_days || 2);
+  if (!Number.isInteger(deliveryDays) || deliveryDays < 1 || deliveryDays > 7) throw new UserError("Ship-within must be 1 to 7 days.");
+  const inspectionHours = Number(input.inspection_hours || ctx.config.inspectionHours);
+  if (!INSPECTION_OPTIONS.includes(inspectionHours)) throw new UserError("Choose how long the buyer has to check the item.");
+  const expiresHours = Number(input.expires_hours || 24);
+  if (!EXPIRY_OPTIONS.includes(expiresHours)) throw new UserError("Choose when the link expires.");
+  const deliveryPayer = str(input.delivery_payer);
+  const feePayer = str(input.fee_payer);
+  if (!PAYERS.includes(deliveryPayer)) throw new UserError("Choose who pays for delivery.");
+  if (!PAYERS.includes(feePayer)) throw new UserError("Choose who pays the TrustGap fee.");
+  return {
+    item_title: requireLength(input.item_title, "Item name", 3, 120),
+    item_description: requireLength(input.item_description, "Description", 10, 1e3),
+    item_condition: itemCondition,
+    quantity,
+    item_price: itemPrice / 100,
+    // naira, as the form shows it
+    pickup_address: requireLength(input.pickup_address, "Pickup address", 10, 300),
+    pickup_state: pickupState,
+    weight_kg: weightKg,
+    fragile: input.fragile === true || input.fragile === "yes" || input.fragile === "on",
+    delivery_days: deliveryDays,
+    inspection_hours: inspectionHours,
+    expires_hours: expiresHours,
+    delivery_payer: deliveryPayer,
+    fee_payer: feePayer
+  };
+}
+__name(templateFields, "templateFields");
+var view = /* @__PURE__ */ __name((t, photos) => {
+  const fields = JSON.parse(t.fields);
+  return {
+    id: t.id,
+    name: t.name,
+    ...fields,
+    photo_count: t.photo_count,
+    used_count: t.used_count,
+    last_used_at: t.last_used_at,
+    created_at: t.created_at,
+    updated_at: t.updated_at,
+    ...photos ? { photos } : {}
+  };
+}, "view");
+async function ownTemplate(ctx, seller, id) {
+  const t = await first(ctx.env, "SELECT * FROM deal_templates WHERE id = ? AND seller_id = ? AND deleted_at IS NULL", Number(id), seller.id);
+  if (!t) throw new UserError("Template not found.", 404);
+  return t;
+}
+__name(ownTemplate, "ownTemplate");
+async function listTemplates(ctx, seller) {
+  const rows = await all(ctx.env, "SELECT * FROM deal_templates WHERE seller_id = ? AND deleted_at IS NULL ORDER BY COALESCE(last_used_at, updated_at) DESC", seller.id);
+  const out = [];
+  for (const t of rows) {
+    const thumb = await first(ctx.env, "SELECT mime, data, sha256, in_r2 FROM template_photos WHERE template_id = ? ORDER BY position LIMIT 1", t.id);
+    out.push({ ...view(t), thumb: thumb ? await photoDataUrl(ctx.env, thumb) : null });
+  }
+  return out;
+}
+__name(listTemplates, "listTemplates");
+async function getTemplate(ctx, seller, id) {
+  const t = await ownTemplate(ctx, seller, id);
+  const rows = await all(ctx.env, "SELECT mime, data, sha256, in_r2 FROM template_photos WHERE template_id = ? ORDER BY position", t.id);
+  const photos = (await Promise.all(rows.map((r) => photoDataUrl(ctx.env, r)))).filter(Boolean);
+  return view(t, photos);
+}
+__name(getTemplate, "getTemplate");
+async function saveTemplate(ctx, seller, input, id = null) {
+  const existing = id ? await ownTemplate(ctx, seller, id) : null;
+  let source = input;
+  let fromDeal = null;
+  if (!existing && input.from_deal) {
+    fromDeal = await first(ctx.env, "SELECT * FROM deals WHERE id = ? AND seller_id = ?", Number(input.from_deal), seller.id);
+    if (!fromDeal) throw new UserError("Link not found.", 404);
+    source = {
+      ...fromDeal,
+      item_price: fromDeal.item_price / 100,
+      inspection_hours: fromDeal.inspection_hours,
+      expires_hours: Math.max(...EXPIRY_OPTIONS.filter((h) => h <= Math.round((new Date(fromDeal.expires_at) - new Date(fromDeal.created_at)) / 36e5)), EXPIRY_OPTIONS[0])
+    };
+  }
+  const fields = templateFields(ctx, source);
+  const name = str(input.name).slice(0, 60) || fields.item_title.slice(0, 60);
+  if (name.length < 2) throw new UserError("Give the template a short name.");
+  const photos = await parsePhotos(input.photos);
+  const now = iso(ctx.now());
+  if (!existing) {
+    const count2 = (await first(ctx.env, "SELECT COUNT(*) n FROM deal_templates WHERE seller_id = ? AND deleted_at IS NULL", seller.id)).n;
+    if (count2 >= MAX_TEMPLATES) throw new UserError(`You can keep up to ${MAX_TEMPLATES} templates. Delete one you no longer use first.`);
+  }
+  const photoCount = photos.length || existing?.photo_count || (fromDeal ? (await first(ctx.env, "SELECT COUNT(*) n FROM deal_photos WHERE deal_id = ?", fromDeal.id)).n : 0);
+  if (!photoCount) {
+    throw new UserError(fromDeal ? "That link\u2019s photos are no longer kept (unpaid links lose them after a while). Add photos to save it as a template." : "Add at least one photo of the item.");
+  }
+  let templateId = existing?.id;
+  if (existing) {
+    await update(ctx.env, "deal_templates", existing.id, { name, fields: JSON.stringify(fields), photo_count: photoCount, updated_at: now });
+  } else {
+    templateId = await insert(ctx.env, "deal_templates", { seller_id: seller.id, name, fields: JSON.stringify(fields), photo_count: photoCount, created_at: now, updated_at: now });
+  }
+  if (photos.length) {
+    const old = await photoKeys(ctx.env, "SELECT sha256, in_r2 FROM template_photos WHERE template_id = ?", templateId);
+    await ctx.env.DB.batch([
+      stmt(ctx.env, "DELETE FROM template_photos WHERE template_id = ?", templateId),
+      ...photos.map((ph, i) => stmt(
+        ctx.env,
+        "INSERT INTO template_photos (template_id, position, mime, data, sha256, bytes, phash, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+        templateId,
+        i + 1,
+        ph.mime,
+        ph.data,
+        ph.sha256,
+        ph.bytes,
+        ph.phash,
+        now
+      ))
+    ]);
+    await dropUnusedPhotos(ctx.env, old);
+  } else if (fromDeal) {
+    await run(ctx.env, `INSERT INTO template_photos (template_id, position, mime, data, sha256, bytes, phash, in_r2, created_at)
+      SELECT ?, position, mime, data, sha256, bytes, phash, in_r2, ? FROM deal_photos WHERE deal_id = ?`, templateId, now, fromDeal.id);
+  }
+  return getTemplate(ctx, seller, templateId);
+}
+__name(saveTemplate, "saveTemplate");
+async function deleteTemplate(ctx, seller, id) {
+  const t = await ownTemplate(ctx, seller, id);
+  const old = await photoKeys(ctx.env, "SELECT sha256, in_r2 FROM template_photos WHERE template_id = ?", t.id);
+  await ctx.env.DB.batch([
+    stmt(ctx.env, "UPDATE deal_templates SET deleted_at = ? WHERE id = ?", iso(ctx.now()), t.id),
+    stmt(ctx.env, "DELETE FROM template_photos WHERE template_id = ?", t.id)
+  ]);
+  await dropUnusedPhotos(ctx.env, old);
+  return { ok: true };
+}
+__name(deleteTemplate, "deleteTemplate");
+async function photoSource(ctx, seller, input) {
+  if (input.template_id) {
+    const t = await ownTemplate(ctx, seller, input.template_id);
+    return { templateId: t.id, count: t.photo_count, from: "template_photos", where: "template_id", id: t.id };
+  }
+  if (input.copy_of) {
+    const d = await first(ctx.env, "SELECT id FROM deals WHERE id = ? AND seller_id = ?", Number(input.copy_of), seller.id);
+    if (!d) throw new UserError("The link you are copying was not found.", 404);
+    const n = (await first(ctx.env, "SELECT COUNT(*) n FROM deal_photos WHERE deal_id = ?", d.id)).n;
+    return { copiedFrom: d.id, count: n, from: "deal_photos", where: "deal_id", id: d.id };
+  }
+  return null;
+}
+__name(photoSource, "photoSource");
+
+// src/core/requests.js
+init_db();
+init_crypto();
+
+// src/core/buyers.js
+init_db();
+
+// src/lib/names.js
+var tokens = /* @__PURE__ */ __name((name) => String(name || "").toUpperCase().replace(/[^A-Z\s-]/g, " ").split(/[\s-]+/).filter((t) => t.length > 1), "tokens");
+function namesMatch(typedName, accountName) {
+  const typed = tokens(typedName);
+  const account = new Set(tokens(accountName));
+  if (typed.length < 2 || account.size === 0) return false;
+  const overlap = typed.filter((t) => account.has(t)).length;
+  return overlap >= Math.min(2, account.size);
+}
+__name(namesMatch, "namesMatch");
+var BUSINESS_WORDS = /* @__PURE__ */ new Set([
+  "LTD",
+  "LIMITED",
+  "PLC",
+  "NIG",
+  "NIGERIA",
+  "ENTERPRISE",
+  "ENTERPRISES",
+  "ENT",
+  "VENTURE",
+  "VENTURES",
+  "COMPANY",
+  "CO",
+  "INC",
+  "LLP",
+  "LP",
+  "GLOBAL",
+  "INTL",
+  "INTERNATIONAL",
+  "AND",
+  "THE",
+  "SERVICES",
+  "RC",
+  "BN"
+]);
+var businessTokens = /* @__PURE__ */ __name((name) => tokens(String(name || "").replace(/&/g, " AND ")).filter((t) => !BUSINESS_WORDS.has(t)), "businessTokens");
+function businessNamesMatch(registeredName, accountName) {
+  const reg = businessTokens(registeredName);
+  const acct = new Set(businessTokens(accountName));
+  if (!reg.length || !acct.size) return false;
+  const overlap = reg.filter((t) => acct.has(t)).length;
+  return overlap >= Math.min(2, reg.length, acct.size);
+}
+__name(businessNamesMatch, "businessNamesMatch");
+
+// src/core/buyers.js
+init_common();
+var BUYER_ID_TYPES = { nin: "NIN", bvn: "BVN" };
+async function checkRefundAccount(ctx, { buyerName, bankCode, accountNumber }) {
+  bankCode = str(bankCode);
+  accountNumber = str(accountNumber);
+  if (!/^\d{10}$/.test(accountNumber)) throw new UserError("Refund account number must be 10 digits.");
+  const bank = (await ctx.payments.listBanks()).find((b) => b.code === bankCode);
+  if (!bank) throw new UserError("Choose the bank for refunds.");
+  let accountName;
+  try {
+    ({ accountName } = await ctx.payments.resolveAccount({ bankCode, accountNumber }));
+  } catch (err) {
+    throw new UserError(err.locked ? err.message : `Refund account: ${err.message}`, err.locked ? 503 : 400);
+  }
+  if (!sandboxName(ctx, accountName) && !namesMatch(buyerName, accountName)) {
+    throw new UserError(
+      `The refund account belongs to "${accountName}". Refunds can only go to an account in your own name. Use your own account, or enter your name exactly as your bank has it.`
+    );
+  }
+  return { bankCode, accountNumber, bank, accountName };
+}
+__name(checkRefundAccount, "checkRefundAccount");
+var TRIES_PER_DAY = 3;
+async function verifiedBuyer(ctx, { name, phone, email, input }) {
+  if (!ctx.config.buyerVerification) return null;
+  const known = await first(ctx.env, "SELECT * FROM escrow_buyers WHERE phone = ?", phone);
+  const idNumber = str(input.buyer_id_number).replace(/\s/g, "");
+  if (known && !idNumber) {
+    if (!sandboxName(ctx, known.verified_name) && !namesMatch(name, known.verified_name)) {
+      throw new UserError(`This phone number was verified under a different name. Enter your name as on your ${BUYER_ID_TYPES[known.id_type] || "NIN or BVN"}, or use your own phone number.`);
+    }
+    return known.party_id;
+  }
+  const idType = str(input.buyer_id_type).toLowerCase();
+  if (!BUYER_ID_TYPES[idType]) throw new UserError("Choose NIN or BVN to verify your identity. This is needed once, before your first payment.");
+  if (!/^\d{11}$/.test(idNumber)) throw new UserError(`Your ${BUYER_ID_TYPES[idType]} is 11 digits.`);
+  const dob = str(input.buyer_dob);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(dob)) throw new UserError("Enter your date of birth, as on your " + BUYER_ID_TYPES[idType] + ".");
+  if (!(input.buyer_id_consent === true || input.buyer_id_consent === "yes")) {
+    throw new UserError(`Tick the box to agree to TrustGap\u2019s payment partner checking your ${BUYER_ID_TYPES[idType]}.`);
+  }
+  if (!await hit(ctx, `buyer-id:${phone}:${iso(ctx.now()).slice(0, 10)}`, TRIES_PER_DAY, 86400)) {
+    throw new UserError("Too many identity checks for this phone number today. Please try again tomorrow, or contact TrustGap support.", 429);
+  }
+  let person;
+  await recordIdCheck(ctx);
+  try {
+    person = await ctx.identity.verify({ idType, idNumber, dob, email, phone, name });
+  } catch (err) {
+    if (err.retryable) throw new UserError(`Identity check unavailable: ${err.message}`, 503);
+    throw new UserError(`We couldn\u2019t verify that ${BUYER_ID_TYPES[idType]}: ${String(err.message).replace(/\.$/, "")}. Check the number and your date of birth.`);
+  }
+  const officialName = person.fullName || [person.firstName, person.middleName, person.lastName].filter(Boolean).join(" ");
+  if (!sandboxName(ctx, officialName) && !namesMatch(name, officialName)) {
+    throw new UserError(`This ${BUYER_ID_TYPES[idType]} is registered to a different name. Enter your full name as it is on your ${BUYER_ID_TYPES[idType]}.`);
+  }
+  if (person.dob && person.dob !== dob) throw new UserError(`The date of birth doesn\u2019t match the ${BUYER_ID_TYPES[idType]} record.`);
+  if (!person.partyId) throw new UserError("Identity check unavailable: please try again in a few minutes.", 503);
+  await run(
+    ctx.env,
+    `INSERT INTO escrow_buyers (phone, party_id, verified_name, id_type, created_at) VALUES (?, ?, ?, ?, ?)
+    ON CONFLICT(phone) DO UPDATE SET party_id = excluded.party_id, verified_name = excluded.verified_name, id_type = excluded.id_type`,
+    phone,
+    person.partyId,
+    officialName.toUpperCase(),
+    idType,
+    iso(ctx.now())
+  );
+  return person.partyId;
+}
+__name(verifiedBuyer, "verifiedBuyer");
+async function recordIdCheck(ctx) {
+  if (ctx.identity?.name !== "escrowpay" || ctx.payments?.isTest || !(ctx.config.idCheckFeeKobo > 0)) return;
+  try {
+    await run(
+      ctx.env,
+      "INSERT INTO ledger (order_id, kind, amount, counterparty, status, created_at) VALUES (NULL, ?, ?, ?, ?, ?)",
+      "id_check",
+      ctx.config.idCheckFeeKobo,
+      "escrowpay",
+      "success",
+      iso(ctx.now())
+    );
+  } catch (err) {
+    console.error("id check cost not recorded", err.message);
+  }
+}
+__name(recordIdCheck, "recordIdCheck");
+async function lockedBuyers(ctx) {
+  const rows = await all(ctx.env, "SELECT key, count, reset_at FROM rate_limits WHERE key LIKE 'buyer-id:%' AND reset_at > ? ORDER BY reset_at DESC LIMIT 100", iso(ctx.now()));
+  return rows.map((r) => ({ phone: r.key.split(":")[1], tries: r.count, locked: r.count >= TRIES_PER_DAY, until: r.reset_at }));
+}
+__name(lockedBuyers, "lockedBuyers");
+async function resetBuyerChecks(ctx, phoneInput) {
+  let phone;
+  try {
+    phone = normalisePhone(phoneInput);
+  } catch {
+    throw new UserError("Enter the buyer\u2019s phone number.");
+  }
+  const res = await run(ctx.env, "UPDATE rate_limits SET count = 0 WHERE key LIKE ?", `buyer-id:${phone}:%`);
+  return { phone, reset: res.meta.changes > 0 };
+}
+__name(resetBuyerChecks, "resetBuyerChecks");
+
+// src/core/requests.js
+init_common();
+
+// src/core/announcements.js
+init_db();
+init_crypto();
+init_common();
+var AUDIENCES = { sellers: "Sellers", buyers: "Buyers", subscribers: "Newsletter subscribers", team: "Team members" };
+var CHANNELS = { banner: "Banner on their page", sms: "SMS", email: "Email" };
+var PAID = "('awaiting_payment', 'cancelled')";
+var SMS_PAGE = 160;
+var firstName = /* @__PURE__ */ __name((full) => String(full || "").trim().split(/\s+/)[0] || "", "firstName");
+function personalise(text, person = {}) {
+  if (!text) return text;
+  const first2 = person.first_name || "there";
+  return String(text).replace(/\{\s*first_?name\s*\}/gi, first2).replace(/\{\s*business_?name\s*\}/gi, person.business_name || first2).replace(/\{\s*name\s*\}/gi, first2);
+}
+__name(personalise, "personalise");
+var parseList = /* @__PURE__ */ __name((v, allowed) => [...new Set((Array.isArray(v) ? v : String(v || "").split(",")).map((x) => String(x).trim()).filter((x) => allowed[x]))], "parseList");
+var smsPages = /* @__PURE__ */ __name((text) => Math.max(1, Math.ceil(text.length / (text.length > SMS_PAGE ? 153 : SMS_PAGE))), "smsPages");
+var OPT_OUT_PREFIX = "unsub:";
+async function optOutToken(ctx, who) {
+  return `${who}.${(await hmac(ctx.config.appSecret, OPT_OUT_PREFIX + who)).slice(0, 10)}`;
+}
+__name(optOutToken, "optOutToken");
+var optOutUrl = /* @__PURE__ */ __name(async (ctx, who) => `${ctx.config.apiUrl}/u/${await optOutToken(ctx, who)}`, "optOutUrl");
+async function readOptOut(ctx, token) {
+  const [who, sig] = String(token || "").split(".");
+  if (!/^[sble]\d+$/.test(who || "") || !sig) return null;
+  return await optOutToken(ctx, who) === `${who}.${sig}` ? who : null;
+}
+__name(readOptOut, "readOptOut");
+async function optOut(ctx, who) {
+  const id = Number(who.slice(1));
+  let phone = null, email = null, kind = "buyer";
+  if (who[0] === "l") {
+    const n = await first(ctx.env, "SELECT phone, email FROM newsletter_subscribers WHERE id = ?", id);
+    ({ phone = null, email = null } = n || {});
+    kind = "subscriber";
+  } else if (who[0] === "e") {
+    const m = await first(ctx.env, "SELECT phone, email FROM early_access WHERE id = ?", id);
+    ({ phone = null, email = null } = m || {});
+    kind = "subscriber";
+  } else if (who[0] === "s") {
+    const s = await first(ctx.env, "SELECT phone, email FROM sellers WHERE id = ?", id);
+    ({ phone = null, email = null } = s || {});
+    kind = "seller";
+  } else {
+    const o = await first(ctx.env, "SELECT buyer_phone, buyer_email FROM orders WHERE id = ?", id);
+    phone = o?.buyer_phone || null;
+    email = o?.buyer_email || null;
+  }
+  const now = iso(ctx.now());
+  const mail = email ? String(email).toLowerCase() : "";
+  if (who[0] === "l") await run(ctx.env, "UPDATE newsletter_subscribers SET unsubscribed_at = ? WHERE id = ? AND unsubscribed_at IS NULL", now, id);
+  if (who[0] === "s") await run(ctx.env, "UPDATE sellers SET marketing_opt_in_at = NULL WHERE id = ?", id);
+  if (who[0] === "e") await run(ctx.env, "UPDATE early_access SET unsubscribed_at = ? WHERE id = ? AND unsubscribed_at IS NULL", now, id);
+  if (phone || mail) {
+    await run(ctx.env, "UPDATE early_access SET unsubscribed_at = ? WHERE unsubscribed_at IS NULL AND (phone = ? OR LOWER(email) = ?)", now, phone || "", mail);
+    await run(ctx.env, "UPDATE newsletter_subscribers SET unsubscribed_at = ? WHERE unsubscribed_at IS NULL AND (phone = ? OR LOWER(email) = ?)", now, phone || "", mail);
+    await run(ctx.env, "UPDATE sellers SET marketing_opt_in_at = NULL WHERE phone = ? OR LOWER(email) = ?", phone || "", mail);
+    await run(ctx.env, "UPDATE orders SET buyer_marketing_opt_in_at = NULL WHERE buyer_phone = ? OR LOWER(buyer_email) = ?", phone || "", mail);
+  }
+  return kind;
+}
+__name(optOut, "optOut");
+async function people(ctx, { kind, audiences }) {
+  const marketing = kind === "marketing";
+  const out = [];
+  if (audiences.includes("sellers")) {
+    for (const s of await all(ctx.env, `SELECT id, phone, email, full_name, business_name FROM sellers WHERE phone_verified_at IS NOT NULL
+        ${marketing ? "AND marketing_opt_in_at IS NOT NULL AND suspended_at IS NULL" : ""}`)) {
+      out.push({ who: `s${s.id}`, audience: "sellers", phone: s.phone, email: s.email, first_name: firstName(s.full_name), business_name: s.business_name });
+    }
+  }
+  if (audiences.includes("buyers")) {
+    for (const o of await all(ctx.env, `SELECT id, buyer_phone, buyer_email, buyer_name, buyer_marketing_opt_in_at FROM orders
+        WHERE id IN (SELECT MAX(id) FROM orders WHERE status NOT IN ${PAID} GROUP BY buyer_phone)`)) {
+      if (marketing && !o.buyer_marketing_opt_in_at) continue;
+      out.push({ who: `b${o.id}`, audience: "buyers", phone: o.buyer_phone, email: o.buyer_email, first_name: firstName(o.buyer_name) });
+    }
+  }
+  if (audiences.includes("subscribers")) {
+    for (const n of await all(ctx.env, "SELECT id, phone, email, name FROM newsletter_subscribers WHERE unsubscribed_at IS NULL")) {
+      out.push({ who: `l${n.id}`, audience: "subscribers", phone: n.phone, email: n.email, first_name: firstName(n.name) });
+    }
+  }
+  if (audiences.includes("team") && !marketing) {
+    for (const t of await all(ctx.env, "SELECT id, phone, email, name FROM staff WHERE disabled_at IS NULL")) {
+      out.push({ who: `t${t.id}`, audience: "team", phone: t.phone, email: t.email, first_name: firstName(t.name) });
+    }
+  }
+  const seen = /* @__PURE__ */ new Set();
+  return out.filter((p2) => {
+    const key2 = p2.phone || p2.email;
+    if (!key2 || seen.has(key2)) return false;
+    seen.add(key2);
+    return true;
+  });
+}
+__name(people, "people");
+function readInput(input) {
+  const kind = input.kind === "marketing" ? "marketing" : "service";
+  const audiences = parseList(input.audiences, AUDIENCES).filter((a) => !(kind === "marketing" && a === "team"));
+  if (!audiences.length) throw new UserError(kind === "marketing" ? "Choose sellers and/or buyers (offers are never sent to the team)." : "Choose who it\u2019s for.");
+  const channels = parseList(input.channels, CHANNELS);
+  if (!channels.length) throw new UserError("Choose at least one way to send it.");
+  const title = requireLength(input.title, "Title", 3, 80);
+  const body = requireLength(input.body, "Message", 5, 1e3);
+  const sms = channels.includes("sms") ? requireLength(input.sms || `${title}. ${body}`, "SMS text", 5, 450) : null;
+  const link = str(input.link_url);
+  if (link && !/^https:\/\/\S+$/.test(link)) throw new UserError("The link must start with https://");
+  const days = Math.min(Math.max(Number(input.banner_days) || 14, 1), 90);
+  return { kind, audiences, channels, title, body, sms, link: link || null, days };
+}
+__name(readInput, "readInput");
+async function smsText(ctx, a, who, person = {}) {
+  const text = `TrustGap: ${personalise(a.sms, person).replace(/^TrustGap:\s*/i, "")}`;
+  return a.kind === "marketing" && /^[sb]/.test(who) || /^l/.test(who) ? `${text} Stop: ${await optOutUrl(ctx, who)}` : text;
+}
+__name(smsText, "smsText");
+async function emailText(ctx, a, who, person = {}) {
+  const lines = [personalise(a.body, person)];
+  if (a.link) lines.push("", a.link);
+  if (a.kind === "marketing" && /^[sb]/.test(who) || /^l/.test(who)) lines.push("", `Don\u2019t want these? Stop them here: ${await optOutUrl(ctx, who)}`);
+  return lines.join("\n");
+}
+__name(emailText, "emailText");
+async function previewAnnouncement(ctx, input) {
+  const a = readInput(input);
+  const list2 = await people(ctx, a);
+  const byAudience = Object.fromEntries(a.audiences.map((x) => [x, list2.filter((p2) => p2.audience === x).length]));
+  const smsTo = a.channels.includes("sms") ? list2.filter((p2) => p2.phone).length : 0;
+  const emailTo = a.channels.includes("email") ? list2.filter((p2) => p2.email).length : 0;
+  const sampleTo = list2.find((p2) => p2.phone) || {};
+  const sample = a.sms ? await smsText(ctx, a, sampleTo.who || (a.kind === "marketing" ? "s1" : "t1"), sampleTo) : null;
+  const pages = sample ? smsPages(sample) : 0;
+  const balance2 = JSON.parse((await first(ctx.env, "SELECT value FROM meta WHERE key = 'kudisms_balance'"))?.value || "null");
+  const cost = Math.round(smsTo * pages * ctx.config.smsPriceNaira);
+  const perRun = ctx.config.announcePerRun;
+  return {
+    ...a,
+    people: list2.length,
+    by_audience: byAudience,
+    sms_to: smsTo,
+    email_to: emailTo,
+    sms_sample: sample,
+    sample_name: sampleTo.first_name || null,
+    sms_pages: pages,
+    sms_cost_naira: cost,
+    sms_balance: balance2?.balance || null,
+    low_credit: balance2 ? Number(String(balance2.balance).replace(/[^\d.]/g, "")) < cost : false,
+    email_ready: Boolean(ctx.env.MAKE_WEBHOOK_URL || String(ctx.env.RESEND_API_KEY || "").trim()),
+    minutes: smsTo || emailTo ? Math.ceil(Math.max(smsTo, emailTo) / perRun) * 5 : 0
+  };
+}
+__name(previewAnnouncement, "previewAnnouncement");
+async function sendAnnouncement(ctx, input, by) {
+  const a = readInput(input);
+  if (input.confirm !== true) throw new UserError("Confirm the send first.");
+  const now = ctx.now();
+  const list2 = await people(ctx, a);
+  const id = await insert(ctx.env, "announcements", {
+    kind: a.kind,
+    audiences: JSON.stringify(a.audiences),
+    channels: JSON.stringify(a.channels),
+    title: a.title,
+    body: a.body,
+    sms: a.sms,
+    link_url: a.link,
+    created_by: by,
+    created_at: iso(now),
+    ends_at: a.channels.includes("banner") ? iso(new Date(now.getTime() + a.days * 864e5)) : iso(now),
+    recipients: list2.length
+  });
+  const wantSms = a.channels.includes("sms"), wantEmail = a.channels.includes("email");
+  const rows = [];
+  for (const p2 of list2) {
+    const phone = wantSms ? p2.phone : null, email = wantEmail ? p2.email : null;
+    if (!phone && !email) continue;
+    rows.push(insertStmt(ctx.env, "outbox", {
+      event: `announcement_${a.kind}`,
+      announcement_id: id,
+      to_phone: phone,
+      to_email: email,
+      sms: phone ? await smsText(ctx, a, p2.who, p2) : await emailText(ctx, a, p2.who, p2),
+      // The email body (Make uses `sms` as the email body when there's no phone); see providers/notify/make.js.
+      email_subject: email ? personalise(a.title, p2) : null,
+      email_body: email ? await emailText(ctx, a, p2.who, p2) : null,
+      sms_route: a.kind === "marketing" ? "bulk" : null,
+      status: "queued",
+      created_at: iso(now)
+    }));
+  }
+  for (let i = 0; i < rows.length; i += 50) await ctx.env.DB.batch(rows.slice(i, i + 50));
+  ctx.waitUntil(sendQueued(ctx));
+  return { id, queued: rows.length, people: list2.length };
+}
+__name(sendAnnouncement, "sendAnnouncement");
+async function testAnnouncement(ctx, input, who) {
+  const a = readInput(input);
+  const phone = a.channels.includes("sms") ? str(input.test_phone) || who.staff?.phone || ctx.config.adminAlertPhone || null : null;
+  const email = a.channels.includes("email") ? str(input.test_email) || who.staff?.email || null : null;
+  if (!phone && !email) throw new UserError("Type a phone number or email for the test.");
+  const { normalisePhone: normalisePhone2 } = await Promise.resolve().then(() => (init_common(), common_exports));
+  const me = { first_name: firstName(who.staff?.name || ""), business_name: who.staff ? null : "Your business" };
+  const id = await insert(ctx.env, "outbox", {
+    event: "announcement_test",
+    to_phone: phone ? normalisePhone2(phone) : null,
+    to_email: email,
+    sms: phone ? await smsText(ctx, a, a.kind === "marketing" ? "s0" : "t0", me) : await emailText(ctx, a, "s0", me),
+    email_subject: email ? `[Test] ${personalise(a.title, me)}` : null,
+    email_body: email ? await emailText(ctx, a, a.kind === "marketing" ? "s0" : "t0", me) : null,
+    sms_route: a.kind === "marketing" ? "bulk" : null,
+    status: "pending",
+    created_at: iso(ctx.now())
+  });
+  await deliver(ctx, id);
+  const row = await first(ctx.env, "SELECT status, last_error FROM outbox WHERE id = ?", id);
+  return { status: row.status, error: row.last_error, phone, email };
+}
+__name(testAnnouncement, "testAnnouncement");
+async function sendQueued(ctx, limit2 = ctx.config.announcePerRun) {
+  const ids = (await all(ctx.env, "SELECT id FROM outbox WHERE status = 'queued' ORDER BY id LIMIT ?", limit2)).map((r) => r.id);
+  if (!ids.length) return 0;
+  await run(ctx.env, `UPDATE outbox SET status = 'pending' WHERE status = 'queued' AND id IN (${ids.map(() => "?").join(",")})`, ...ids);
+  for (const id of ids) {
+    try {
+      await deliver(ctx, id);
+    } catch (err) {
+      console.error("announcement send failed", id, err.message);
+    }
+  }
+  return ids.length;
+}
+__name(sendQueued, "sendQueued");
+async function stopAnnouncement(ctx, id) {
+  const a = await first(ctx.env, "SELECT * FROM announcements WHERE id = ?", Number(id));
+  if (!a) throw new UserError("Announcement not found.", 404);
+  const now = iso(ctx.now());
+  await run(ctx.env, "UPDATE announcements SET stopped_at = COALESCE(stopped_at, ?), ends_at = ? WHERE id = ?", now, now, a.id);
+  const left = await run(ctx.env, "UPDATE outbox SET status = 'stopped' WHERE announcement_id = ? AND status = 'queued'", a.id);
+  return { stopped: true, not_sent: left.meta.changes };
+}
+__name(stopAnnouncement, "stopAnnouncement");
+var view2 = /* @__PURE__ */ __name((a, counts = {}) => ({
+  id: a.id,
+  kind: a.kind,
+  audiences: JSON.parse(a.audiences),
+  channels: JSON.parse(a.channels),
+  title: a.title,
+  body: a.body,
+  sms: a.sms,
+  link_url: a.link_url,
+  created_by: a.created_by,
+  created_at: a.created_at,
+  ends_at: a.ends_at,
+  stopped_at: a.stopped_at,
+  recipients: a.recipients,
+  counts
+}), "view");
+async function listAnnouncements(ctx) {
+  const rows = await all(ctx.env, "SELECT * FROM announcements ORDER BY id DESC LIMIT 100");
+  const counts = await all(ctx.env, "SELECT announcement_id id, status, COUNT(*) n FROM outbox WHERE announcement_id IS NOT NULL GROUP BY announcement_id, status");
+  return rows.map((a) => view2(a, Object.fromEntries(counts.filter((c) => c.id === a.id).map((c) => [c.status, c.n]))));
+}
+__name(listAnnouncements, "listAnnouncements");
+async function bannersFor(ctx, audience, { optedIn = false, person = {} } = {}) {
+  const rows = await all(ctx.env, `SELECT * FROM announcements WHERE ends_at > ? AND stopped_at IS NULL AND channels LIKE '%"banner"%'
+      AND audiences LIKE ? ORDER BY id DESC LIMIT 3`, iso(ctx.now()), `%"${audience}"%`);
+  return rows.filter((a) => a.kind === "service" || optedIn).map((a) => ({ id: a.id, kind: a.kind, title: personalise(a.title, person), body: personalise(a.body, person), link_url: a.link_url, created_at: a.created_at }));
+}
+__name(bannersFor, "bannersFor");
+
+// src/core/requests.js
+var REQUEST_HOURS = 72;
+var OPEN_PER_PHONE = 5;
+var off = /* @__PURE__ */ __name(() => new UserError("Buyer requests aren\u2019t open yet. Ask the seller to send you a TrustGap payment link.", 404), "off");
+var siteLinks = /* @__PURE__ */ __name((ctx, token, key2) => ({
+  seller_link: `${ctx.config.siteUrl}/seller/request.html?r=${token}`,
+  status_link: `${ctx.config.siteUrl}/request.html?k=${key2}`
+}), "siteLinks");
+var buyerPayLink = /* @__PURE__ */ __name((ctx, deal, key2) => `${ctx.config.siteUrl}/pay.html?d=${deal.token}&b=${encodeURIComponent(key2)}`, "buyerPayLink");
+async function addressedSeller(ctx, handle2) {
+  const h = cleanHandle(handle2);
+  const seller = h && ctx.config.trustProfiles ? await first(ctx.env, "SELECT * FROM sellers WHERE profile_handle = ?", h) : null;
+  if (!seller || !identityOk(ctx.config, seller) || seller.suspended_at) {
+    throw new UserError("This seller can\u2019t take requests through TrustGap right now. Ask them to send you a TrustGap payment link.", 404);
+  }
+  return seller;
+}
+__name(addressedSeller, "addressedSeller");
+var statusOf = /* @__PURE__ */ __name((ctx, r) => r.status === "open" && new Date(r.expires_at) <= ctx.now() ? "expired" : r.status, "statusOf");
+async function createRequest(ctx, input) {
+  if (!ctx.config.buyerRequests) throw off();
+  const itemTitle = requireLength(input.item_title, "What you\u2019re buying", 3, 120);
+  const agreedPrice = nairaToKobo(input.agreed_price);
+  if (agreedPrice == null || agreedPrice < 500 * 100) throw new UserError("The agreed price must be at least \u20A6500.");
+  if (agreedPrice > ctx.config.maxDealKobo) {
+    throw new UserError(`Deals above ${formatNaira(ctx.config.maxDealKobo)} are set up with TrustGap support. Contact support with the item and the price.`);
+  }
+  const note = str(input.note).slice(0, 500) || null;
+  const forSeller = input.seller_handle ? await addressedSeller(ctx, input.seller_handle) : null;
+  const sellerHint = forSeller ? forSeller.business_name : str(input.seller_hint).slice(0, 100) || null;
+  const buyerName = requireLength(input.buyer_name, "Full name", 3, 100);
+  if (buyerName.split(/\s+/).length < 2) throw new UserError("Enter your full name (first and last name).");
+  const buyerPhone = normalisePhone(input.buyer_phone);
+  if (forSeller && forSeller.phone === buyerPhone) throw new UserError("This is your own profile. You can\u2019t send a buyer request to yourself.");
+  const buyerEmail = validEmail(input.buyer_email);
+  const deliveryAddress = requireLength(input.delivery_address, "Delivery address", 10, 300);
+  const deliveryState = normaliseState(input.delivery_state);
+  if (!deliveryState) throw new UserError("Enter your state (one of the 36 states or FCT).");
+  const deliveryLandmark = str(input.delivery_landmark).slice(0, 200) || null;
+  if (!acceptedTerms(input)) throw new UserError("Tick the box to accept the TrustGap Terms of Service.");
+  const open = await first(ctx.env, "SELECT COUNT(*) n FROM deal_requests WHERE buyer_phone = ? AND status = 'open' AND expires_at > ?", buyerPhone, iso(ctx.now()));
+  if (open.n >= OPEN_PER_PHONE) throw new UserError(`You already have ${OPEN_PER_PHONE} open requests. Wait for a seller to fill one in, or cancel one first.`, 429);
+  const refund = await checkRefundAccount(ctx, { buyerName, bankCode: input.refund_bank_code, accountNumber: input.refund_account_number });
+  const partyId = await verifiedBuyer(ctx, { name: buyerName, phone: buyerPhone, email: buyerEmail, input });
+  const token = randomToken(12);
+  const key2 = randomToken(18);
+  const now = ctx.now();
+  await insert(ctx.env, "deal_requests", {
+    token,
+    buyer_key_hash: await sha256Hex(key2),
+    buyer_key_enc: await encrypt(key2, ctx.config.appSecret),
+    item_title: itemTitle,
+    agreed_price: agreedPrice,
+    note,
+    seller_hint: sellerHint,
+    for_seller_id: forSeller?.id ?? null,
+    buyer_name: buyerName,
+    buyer_phone: buyerPhone,
+    buyer_email: buyerEmail,
+    buyer_party_id: partyId,
+    delivery_address: deliveryAddress,
+    delivery_landmark: deliveryLandmark,
+    delivery_state: deliveryState,
+    refund_bank_code: refund.bankCode,
+    refund_bank_name: refund.bank.name,
+    refund_account_enc: await encrypt(refund.accountNumber, ctx.config.appSecret),
+    refund_account_last4: refund.accountNumber.slice(-4),
+    refund_account_name: refund.accountName,
+    terms_accepted_at: iso(now),
+    marketing_opt_in_at: input.marketing_opt_in === true || input.marketing_opt_in === "yes" ? iso(now) : null,
+    status: "open",
+    expires_at: iso(addHours(now, REQUEST_HOURS)),
+    created_at: iso(now)
+  });
+  const links = siteLinks(ctx, token, key2);
+  await ctx.notify.send({
+    event: "request_started",
+    phone: buyerPhone,
+    email: buyerEmail,
+    emailSubject: "Your TrustGap request",
+    sms: forSeller ? `TrustGap: your request for ${itemTitle} has gone to ${forSeller.business_name}. We'll text you when they fill it in. Follow it here: ${links.status_link}` : `TrustGap: your request for ${itemTitle} is ready. Send this link to the seller: ${links.seller_link} . Follow it here: ${links.status_link}`
+  });
+  if (forSeller) await tellSeller(ctx, forSeller, { itemTitle, agreedPrice, buyerName, link: links.seller_link });
+  return { ...links, key: key2, sent_to: forSeller ? forSeller.business_name : null };
+}
+__name(createRequest, "createRequest");
+async function tellSeller(ctx, seller, { itemTitle, agreedPrice, buyerName, link }) {
+  const text = `${firstName(buyerName) || "A buyer"} wants to buy ${itemTitle} for ${formatNaira(agreedPrice)} and has verified their identity. Fill in the item's photos and details within 3 days`;
+  await ctx.notify.send({
+    event: "request_for_seller",
+    phone: seller.phone,
+    email: seller.email,
+    emailSubject: "A buyer request from your trust profile",
+    sms: `TrustGap: ${text}: ${link}`
+  });
+  await insert(ctx.env, "notifications", {
+    seller_id: seller.id,
+    kind: "service",
+    title: "New buyer request from your trust profile",
+    body: `${text}.`,
+    link_url: link,
+    created_at: iso(ctx.now())
+  });
+}
+__name(tellSeller, "tellSeller");
+var byKey = /* @__PURE__ */ __name(async (ctx, key2) => {
+  const r = key2 && await first(ctx.env, "SELECT * FROM deal_requests WHERE buyer_key_hash = ?", await sha256Hex(str(key2)));
+  if (!r) throw new UserError("Request not found. Open the link TrustGap sent you.", 404);
+  return r;
+}, "byKey");
+var byToken = /* @__PURE__ */ __name(async (ctx, token) => {
+  const r = await first(ctx.env, "SELECT * FROM deal_requests WHERE token = ?", str(token));
+  if (!r) throw new UserError("Request not found. Check the link with the buyer.", 404);
+  return r;
+}, "byToken");
+async function buyerRequestView(ctx, key2) {
+  if (!ctx.config.buyerRequests) throw off();
+  const r = await byKey(ctx, key2);
+  const deal = r.deal_id ? await first(ctx.env, "SELECT token, status FROM deals WHERE id = ?", r.deal_id) : null;
+  const seller = r.seller_id ? await getSeller(ctx, r.seller_id) : null;
+  return {
+    status: statusOf(ctx, r),
+    item_title: r.item_title,
+    agreed_price: r.agreed_price,
+    note: r.note,
+    seller_hint: r.seller_hint,
+    buyer_name: r.buyer_name,
+    delivery: { address: r.delivery_address, landmark: r.delivery_landmark, state: r.delivery_state },
+    refund: { bank: r.refund_bank_name, last4: r.refund_account_last4 },
+    expires_at: r.expires_at,
+    created_at: r.created_at,
+    seller_link: siteLinks(ctx, r.token, key2).seller_link,
+    seller: seller ? { business_name: seller.business_name } : null,
+    sent_to: r.for_seller_id ? r.seller_hint : null,
+    pay_link: deal && deal.status === "open" ? buyerPayLink(ctx, deal, key2) : null,
+    deal_status: deal?.status || null
+  };
+}
+__name(buyerRequestView, "buyerRequestView");
+async function cancelRequest(ctx, key2) {
+  const r = await byKey(ctx, key2);
+  const res = await run(ctx.env, "UPDATE deal_requests SET status = 'cancelled', cancelled_at = ? WHERE id = ? AND status = 'open'", iso(ctx.now()), r.id);
+  if (res.meta.changes !== 1) throw new UserError("Only a request the seller hasn\u2019t filled in yet can be cancelled.");
+  return { ok: true };
+}
+__name(cancelRequest, "cancelRequest");
+async function publicRequestView(ctx, token) {
+  if (!ctx.config.buyerRequests) throw off();
+  const r = await byToken(ctx, token);
+  return {
+    status: statusOf(ctx, r),
+    item_title: r.item_title,
+    agreed_price: r.agreed_price,
+    note: r.note,
+    buyer_first_name: firstName(r.buyer_name),
+    buyer_verified: Boolean(r.buyer_party_id),
+    delivery_state: r.delivery_state,
+    expires_at: r.expires_at,
+    sent_to: r.for_seller_id ? r.seller_hint : null
+  };
+}
+__name(publicRequestView, "publicRequestView");
+async function requestToFill(ctx, seller, token) {
+  if (!ctx.config.buyerRequests) throw off();
+  const r = await byToken(ctx, token);
+  const status = statusOf(ctx, r);
+  if (status === "filled") throw new UserError(r.seller_id === seller.id ? "You already filled in this request. Find the link on your dashboard." : "Another seller already filled in this request.", 409);
+  if (status !== "open") throw new UserError(status === "expired" ? "This request has expired. Ask the buyer to start a new one." : "The buyer cancelled this request.", 410);
+  if (r.for_seller_id && r.for_seller_id !== seller.id) {
+    throw new UserError(`This request was sent to ${r.seller_hint || "another seller"} from their trust profile, so only they can fill it in.`, 403);
+  }
+  if (seller.phone === r.buyer_phone || r.buyer_party_id && r.buyer_party_id === seller.escrow_party_id) {
+    throw new UserError("This is your own request. A seller can\u2019t fill in their own buyer request.");
+  }
+  return r;
+}
+__name(requestToFill, "requestToFill");
+var requestFormView = /* @__PURE__ */ __name((r) => ({
+  token: r.token,
+  item_title: r.item_title,
+  agreed_price: r.agreed_price,
+  note: r.note,
+  buyer_first_name: firstName(r.buyer_name),
+  buyer_verified: Boolean(r.buyer_party_id),
+  delivery_address: r.delivery_address,
+  delivery_landmark: r.delivery_landmark,
+  delivery_state: r.delivery_state,
+  expires_at: r.expires_at
+}), "requestFormView");
+async function notifyBuyerDealReady(ctx, requestId, deal, { revised = false } = {}) {
+  const r = await first(ctx.env, "SELECT * FROM deal_requests WHERE id = ?", requestId);
+  if (!r) return;
+  const seller = await getSeller(ctx, deal.seller_id);
+  const link = buyerPayLink(ctx, deal, await decrypt(r.buyer_key_enc, ctx.config.appSecret));
+  const priceNote = deal.item_price !== r.agreed_price ? ` Note: the item price is ${formatNaira(deal.item_price)}, not the ${formatNaira(r.agreed_price)} you entered.` : "";
+  await ctx.notify.send({
+    event: revised ? "request_deal_revised" : "request_deal_ready",
+    phone: r.buyer_phone,
+    email: r.buyer_email,
+    emailSubject: revised ? "Your TrustGap deal was updated" : "Your TrustGap deal is ready to pay",
+    sms: `TrustGap: ${seller.business_name} ${revised ? "updated" : "filled in"} your request for ${r.item_title}.${priceNote} Check everything, then pay here: ${link}`
+  });
+}
+__name(notifyBuyerDealReady, "notifyBuyerDealReady");
+async function requestSummary(ctx, requestId) {
+  const r = await first(ctx.env, "SELECT * FROM deal_requests WHERE id = ?", requestId);
+  return r ? { agreed_price: r.agreed_price, item_title: r.item_title, buyer_first_name: firstName(r.buyer_name) } : null;
+}
+__name(requestSummary, "requestSummary");
+async function requestForPayment(ctx, deal, key2) {
+  const r = await first(ctx.env, "SELECT * FROM deal_requests WHERE id = ?", deal.request_id);
+  if (!r) throw new UserError("This link isn\u2019t available right now. Contact TrustGap support.", 410);
+  if (!key2 || await sha256Hex(str(key2)) !== r.buyer_key_hash) {
+    throw new UserError("This deal was requested by a buyer, so only they can pay it, from the link TrustGap texted them.", 403);
+  }
+  return r;
+}
+__name(requestForPayment, "requestForPayment");
+
+// src/core/deals.js
+init_common();
+var PAYERS2 = ["buyer", "seller", "split"];
+function pricingInput(ctx, input, seller) {
+  const itemPrice = nairaToKobo(input.item_price);
+  if (itemPrice == null || itemPrice < 500 * 100) throw new UserError("Price must be at least \u20A6500.");
+  const limit2 = dealLimit(ctx, seller);
+  if (itemPrice > limit2) {
+    throw Object.assign(new UserError(`Deals above ${formatNaira(limit2)} get a more secure link, set up with TrustGap support. Contact support with the item and the price, and we\u2019ll arrange it with you.`), { code: "needs_support", limit: limit2 });
+  }
+  const pickupState = normaliseState(input.pickup_state);
+  if (!pickupState) throw new UserError("Enter the state you ship from (one of the 36 states or FCT).");
+  const deliveryState = normaliseState(input.delivery_state);
+  if (!deliveryState) throw new UserError("Enter the buyer's state (one of the 36 states or FCT).");
+  const weightKg = Math.ceil(Number(input.weight_kg ?? 1));
+  if (!Number.isFinite(weightKg) || weightKg < 1 || weightKg > 100) throw new UserError("Parcel weight must be 1 to 100 kg.");
+  const deliveryPayer = str(input.delivery_payer);
+  const feePayer = str(input.fee_payer);
+  if (!PAYERS2.includes(deliveryPayer)) throw new UserError("Choose who pays for delivery.");
+  if (!PAYERS2.includes(feePayer)) throw new UserError("Choose who pays the TrustGap fee.");
+  return { itemPrice, pickupState, deliveryState, weightKg, deliveryPayer, feePayer };
+}
+__name(pricingInput, "pricingInput");
+var ESCROWPAY_ITEM_LIMIT = 9e8;
+var dealLimit = /* @__PURE__ */ __name((ctx, seller) => {
+  const limit2 = Math.max(ctx.config.maxDealKobo, seller?.deal_limit || 0);
+  return ctx.payments?.name === "escrowpay" ? Math.min(limit2, ESCROWPAY_ITEM_LIMIT) : limit2;
+}, "dealLimit");
+var ourDeliveryPrice = /* @__PURE__ */ __name((ctx, courierKobo) => deliveryPrice(courierKobo, ctx.config.deliveryMargin), "ourDeliveryPrice");
+var dealFee = /* @__PURE__ */ __name((ctx, itemPrice, { promo = false, free = false } = {}) => {
+  const full = platformFee(itemPrice, ctx.config.fee);
+  return promo || free ? halfFee(full) : full;
+}, "dealFee");
+async function priceDeal(ctx, p2, { promo = false, free = false } = {}) {
+  let courierCost;
+  try {
+    ({ feeKobo: courierCost } = await ctx.logistics.quote({ pickupState: p2.pickupState, dropoffState: p2.deliveryState, weightKg: p2.weightKg }));
+  } catch (err) {
+    throw new UserError(`We couldn't get a delivery price right now (${err.message}). Please try again in a moment.`, 503);
+  }
+  const deliveryFee = ourDeliveryPrice(ctx, courierCost);
+  const minPrice = ctx.config.minPriceDeliveryMultiple * deliveryFee;
+  if (minPrice && p2.itemPrice < minPrice) {
+    throw new UserError(`For delivery to ${p2.deliveryState} (${formatNaira(deliveryFee)}), the item price must be at least ${formatNaira(minPrice)}: ${ctx.config.minPriceDeliveryMultiple === 2 ? "twice" : `${ctx.config.minPriceDeliveryMultiple} times`} the delivery fee, so a return is always covered.`);
+  }
+  const pf = dealFee(ctx, p2.itemPrice, { promo, free });
+  const q = splitCharges({ itemPrice: p2.itemPrice, deliveryFee, deliveryPayer: p2.deliveryPayer, feePayer: p2.feePayer, platformFee: pf, processingFee: 0 });
+  if (q.sellerPayout <= 0) {
+    throw new UserError(`Delivery to ${p2.deliveryState} plus fees is more than you would receive. Adjust the price or who pays.`);
+  }
+  return { q, courierCost };
+}
+__name(priceDeal, "priceDeal");
+async function previewDeal(ctx, input, seller) {
+  if (seller.suspended_at) throw new UserError("Your account is suspended, so you can\u2019t create links. Contact TrustGap support.");
+  const p2 = pricingInput(ctx, input, seller);
+  const revising = input.replaces ? Number(input.replaces) : null;
+  const promo = await checkSellerPromo(ctx, seller, input.promo_code, revising);
+  const free = promo ? null : await useFreeDeal(ctx, seller, input, revising);
+  const { q } = await priceDeal(ctx, p2, { promo: Boolean(promo), free: Boolean(free) });
+  const saving = platformFee(p2.itemPrice, ctx.config.fee) - q.platformFee;
+  return {
+    pickup_state: p2.pickupState,
+    delivery_state: p2.deliveryState,
+    price: q,
+    dispute_fee: disputeFee(p2.itemPrice, ctx.config.disputeFee),
+    eta: deliveryEstimate(ctx.config, ctx.now(), { pickup_state: p2.pickupState, delivery_state: p2.deliveryState, delivery_days: Number(input.delivery_days) || 2 }),
+    promo: promo ? { code: promo, saving } : free ? { code: FREE_DEAL_CODE, saving, free_deal: true, left: await freeDealsLeft(ctx, seller.id) } : null,
+    free_deals: await freeDealsLeft(ctx, seller.id)
+  };
+}
+__name(previewDeal, "previewDeal");
+async function useFreeDeal(ctx, seller, input, revising) {
+  if (input.use_free_deal === "no" || input.use_free_deal === false) return null;
+  return availableFreeDeal(ctx, seller, revising);
+}
+__name(useFreeDeal, "useFreeDeal");
+async function createDeal(ctx, seller, input) {
+  if (seller.suspended_at) throw new UserError("Your account is suspended. Contact support.");
+  if (!seller.payout_verified_at) throw new UserError("Add and verify your payout bank account before creating links.");
+  if ((ctx.config.requireSellerId || ctx.config.identityProvider === "escrowpay") && !identityOk(ctx.config, seller)) {
+    throw new UserError(seller.identity_verified_at ? "TrustGap\u2019s payment partner needs to verify you once more. Open Settings and verify your identity again before creating links." : `Verify your identity with your ${seller.seller_type === "business" ? "CAC number" : "NIN"} before creating links.`);
+  }
+  if (seller.amount_owed > 0) {
+    throw new UserError(`You owe ${formatNaira(seller.amount_owed)} from a past dispute. Settle it before creating new links.`);
+  }
+  const request = input.request ? await requestToFill(ctx, seller, input.request) : null;
+  if (request) {
+    input = { ...input, delivery_address: request.delivery_address, delivery_landmark: request.delivery_landmark, delivery_state: request.delivery_state };
+  }
+  const itemTitle = requireLength(input.item_title, "Item name", 3, 120);
+  const itemDescription = requireLength(input.item_description, "Description", 10, 1e3);
+  const itemCondition = str(input.item_condition);
+  if (!CONDITIONS.includes(itemCondition)) throw new UserError("Choose the item condition.");
+  const quantity = Number(input.quantity || 1);
+  if (!Number.isInteger(quantity) || quantity < 1 || quantity > 100) throw new UserError("Quantity must be 1 to 100.");
+  const pickupAddress = requireLength(input.pickup_address, "Pickup address", 10, 300);
+  const deliveryAddress = requireLength(input.delivery_address, "Buyer's delivery address", 10, 300);
+  const deliveryLandmark = str(input.delivery_landmark).slice(0, 200);
+  const fragile = input.fragile === true || input.fragile === "yes" || input.fragile === "on";
+  const deliveryDays = Number(input.delivery_days || 2);
+  if (!Number.isInteger(deliveryDays) || deliveryDays < 1 || deliveryDays > 7) throw new UserError("Ship-within must be 1 to 7 days.");
+  const inspectionHours = Number(input.inspection_hours || ctx.config.inspectionHours);
+  if (!INSPECTION_OPTIONS.includes(inspectionHours)) throw new UserError("Choose how long the buyer has to check the item: 12 hours, 24 hours, 2 days or 3 days.");
+  const expiresHours = Number(input.expires_hours || 24);
+  if (!EXPIRY_OPTIONS.includes(expiresHours)) throw new UserError("Choose when the link expires.");
+  const photos = await parsePhotos(input.photos);
+  const old = input.replaces ? await first(ctx.env, "SELECT * FROM deals WHERE id = ? AND seller_id = ?", Number(input.replaces), seller.id) : null;
+  const replaced = old && old.status === "open" ? old : null;
+  const copyPhotosFrom = !photos.length && replaced?.photo_count ? replaced : null;
+  const source = !replaced ? await photoSource(ctx, seller, input) : null;
+  const sourcePhotos = !photos.length && !copyPhotosFrom && source?.count ? source : null;
+  const photoCount = photos.length || copyPhotosFrom?.photo_count || sourcePhotos?.count || 0;
+  if (!photoCount) throw new UserError("Add at least one photo of the item, so the buyer can see what they are paying for.");
+  const p2 = pricingInput(ctx, input, seller);
+  const promo = await checkSellerPromo(ctx, seller, input.promo_code, replaced?.id ?? null);
+  const free = promo ? null : await useFreeDeal(ctx, seller, input, replaced?.id ?? null);
+  const { q, courierCost } = await priceDeal(ctx, p2, { promo: Boolean(promo), free: Boolean(free) });
+  const dFee = disputeFee(p2.itemPrice, ctx.config.disputeFee);
+  if (input.condition_confirmed !== true && input.condition_confirmed !== "yes") {
+    throw new UserError("Confirm that the item is in good condition, exactly as agreed with the buyer.");
+  }
+  const now = ctx.now();
+  const token = randomToken(12);
+  const statements = [];
+  let replacesId = null;
+  const requestId = request?.id || replaced?.request_id || null;
+  if (request) {
+    const claim = await stmt(ctx.env, "UPDATE deal_requests SET status = 'filled', seller_id = ?, filled_at = ? WHERE id = ? AND status = 'open'", seller.id, iso(now), request.id).run();
+    if (claim.meta.changes !== 1) throw new UserError("Another seller already filled in this request.", 409);
+  }
+  if (replaced) {
+    replacesId = replaced.id;
+    statements.push(stmt(ctx.env, "UPDATE deals SET status = 'replaced' WHERE id = ? AND status = 'open'", replaced.id));
+  }
+  statements.push(
+    insertStmt(ctx.env, "deals", {
+      token,
+      seller_id: seller.id,
+      replaces_deal_id: replacesId,
+      request_id: requestId,
+      template_id: source?.templateId || null,
+      copied_from_deal_id: source?.copiedFrom || null,
+      item_title: itemTitle,
+      item_description: itemDescription,
+      item_condition: itemCondition,
+      quantity,
+      item_price: p2.itemPrice,
+      pickup_address: pickupAddress,
+      pickup_zone: p2.pickupState,
+      // legacy column, kept filled
+      pickup_state: p2.pickupState,
+      weight_kg: p2.weightKg,
+      fragile,
+      delivery_address: deliveryAddress,
+      delivery_landmark: deliveryLandmark || null,
+      delivery_state: p2.deliveryState,
+      delivery_zone: p2.deliveryState,
+      // legacy column, kept filled
+      delivery_fee: q.deliveryFee,
+      courier_cost: courierCost,
+      dispute_fee: dFee,
+      delivery_payer: p2.deliveryPayer,
+      fee_payer: p2.feePayer,
+      platform_fee: q.platformFee,
+      processing_fee: q.processingFee,
+      buyer_total: q.buyerTotal,
+      seller_payout: q.sellerPayout,
+      delivery_days: deliveryDays,
+      inspection_hours: inspectionHours,
+      photo_count: photoCount,
+      promo_code: promo || (free ? FREE_DEAL_CODE : null),
+      fee_waived: platformFee(p2.itemPrice, ctx.config.fee) - q.platformFee,
+      condition_confirmed_at: iso(now),
+      condition_pledge: fillConsent("seller", q.deliveryFee, dFee),
+      status: "open",
+      expires_at: iso(addHours(now, expiresHours)),
+      created_at: iso(now)
+    }),
+    updateStmt(ctx.env, "sellers", seller.id, { pickup_address: pickupAddress, pickup_state: p2.pickupState }),
+    ...free ? [stmt(ctx.env, "UPDATE free_deals SET used_on_deal_id = (SELECT id FROM deals WHERE token = ?) WHERE id = ?", token, free.id)] : []
+  );
+  const newDealId = "(SELECT id FROM deals WHERE token = ?)";
+  photos.forEach((ph, i) => statements.push(stmt(
+    ctx.env,
+    `INSERT INTO deal_photos (deal_id, position, mime, data, sha256, bytes, phash, created_at) VALUES (${newDealId}, ?, ?, ?, ?, ?, ?, ?)`,
+    token,
+    i + 1,
+    ph.mime,
+    ph.data,
+    ph.sha256,
+    ph.bytes,
+    ph.phash,
+    iso(now)
+  )));
+  if (copyPhotosFrom) {
+    statements.push(stmt(
+      ctx.env,
+      `INSERT INTO deal_photos (deal_id, position, mime, data, sha256, bytes, phash, in_r2, created_at)
+       SELECT ${newDealId}, position, mime, data, sha256, bytes, phash, in_r2, ? FROM deal_photos WHERE deal_id = ?`,
+      token,
+      iso(now),
+      copyPhotosFrom.id
+    ));
+  }
+  if (sourcePhotos) {
+    statements.push(stmt(
+      ctx.env,
+      `INSERT INTO deal_photos (deal_id, position, mime, data, sha256, bytes, phash, in_r2, created_at)
+       SELECT ${newDealId}, position, mime, data, sha256, bytes, phash, in_r2, ? FROM ${sourcePhotos.from} WHERE ${sourcePhotos.where} = ?`,
+      token,
+      iso(now),
+      sourcePhotos.id
+    ));
+  }
+  if (source?.templateId) {
+    statements.push(stmt(ctx.env, "UPDATE deal_templates SET used_count = used_count + 1, last_used_at = ? WHERE id = ?", iso(now), source.templateId));
+  }
+  if (requestId) statements.push(stmt(ctx.env, "UPDATE deal_requests SET deal_id = (SELECT id FROM deals WHERE token = ?) WHERE id = ?", token, requestId));
+  try {
+    await ctx.env.DB.batch(statements);
+  } catch (err) {
+    if (request) await stmt(ctx.env, "UPDATE deal_requests SET status = 'open', seller_id = NULL, filled_at = NULL WHERE id = ? AND deal_id IS NULL", request.id).run();
+    throw err;
+  }
+  const deal = await first(ctx.env, "SELECT * FROM deals WHERE token = ?", token);
+  if (requestId) await notifyBuyerDealReady(ctx, requestId, deal, { revised: !request });
+  return deal;
+}
+__name(createDeal, "createDeal");
+async function refreshDeal(ctx, deal) {
+  if (deal && deal.status === "open" && new Date(deal.expires_at) <= ctx.now()) {
+    await stmt(ctx.env, "UPDATE deals SET status = 'expired' WHERE id = ? AND status = 'open'", deal.id).run();
+    return { ...deal, status: "expired" };
+  }
+  return deal;
+}
+__name(refreshDeal, "refreshDeal");
+async function cancelDeal(ctx, seller, dealId) {
+  const res = await stmt(ctx.env, "UPDATE deals SET status = 'cancelled' WHERE id = ? AND seller_id = ? AND status = 'open'", dealId, seller.id).run();
+  if (res.meta.changes !== 1) throw new UserError("Only an unpaid, open link can be cancelled.");
+}
+__name(cancelDeal, "cancelDeal");
+function priceBreakdown(deal) {
+  return splitCharges({
+    itemPrice: deal.item_price,
+    deliveryFee: deal.delivery_fee,
+    deliveryPayer: deal.delivery_payer,
+    feePayer: deal.fee_payer,
+    platformFee: deal.platform_fee,
+    processingFee: deal.processing_fee
+  });
+}
+__name(priceBreakdown, "priceBreakdown");
+var photoRows = /* @__PURE__ */ __name((ctx, deal) => all(ctx.env, "SELECT position, sha256 FROM deal_photos WHERE deal_id = ? ORDER BY position", deal.id), "photoRows");
+var dealPhotos = /* @__PURE__ */ __name(async (ctx, deal) => photoUrls(ctx, deal, await photoRows(ctx, deal)), "dealPhotos");
+var dealPhotoHashes = /* @__PURE__ */ __name(async (ctx, deal) => (await photoRows(ctx, deal)).map((p2) => p2.sha256), "dealPhotoHashes");
+async function publicSeller(ctx, seller) {
+  const history = await sellerHistoryFor(ctx, seller);
+  return { business_name: seller.business_name, identity_verified: Boolean(seller.identity_verified_at), history, badge: badgeFor(ctx.config, seller, history), photo_url: await publicSellerPhoto(ctx, seller), profile_url: sellerProfileUrl(ctx, seller) };
+}
+__name(publicSeller, "publicSeller");
+async function sellerHistoryFor(ctx, seller) {
+  const n = /* @__PURE__ */ __name((sql) => first(ctx.env, sql, seller.id).then((r) => r.n), "n");
+  return {
+    joined_at: seller.created_at,
+    links_created: await n("SELECT COUNT(*) n FROM deals WHERE seller_id = ?"),
+    paid_orders: await n("SELECT COUNT(*) n FROM orders WHERE seller_id = ? AND paid_at IS NOT NULL AND status != 'duplicate_refunded'"),
+    completed: await n("SELECT COUNT(*) n FROM orders WHERE seller_id = ? AND status = 'completed'"),
+    disputes: await n("SELECT COUNT(*) n FROM disputes d JOIN orders o ON o.id = d.order_id WHERE o.seller_id = ?"),
+    decided_against: await n("SELECT COUNT(*) n FROM disputes d JOIN orders o ON o.id = d.order_id WHERE o.seller_id = ? AND d.fault = 'seller'"),
+    // A TrustGap Ambassador: brought in enough sellers who completed protected deals.
+    ambassador: ctx.config.referrals.on && await n("SELECT COUNT(*) n FROM referrals WHERE referrer_id = ? AND status = 'rewarded'") >= ctx.config.referrals.ambassadorAt,
+    // Their invite code, so buyers who also sell can join with it (first deals free).
+    invite_code: ctx.config.referrals.on ? await refCode(ctx, seller) : null
+  };
+}
+__name(sellerHistoryFor, "sellerHistoryFor");
+async function publicDealView(ctx, deal) {
+  const seller = await getSeller(ctx, deal.seller_id);
+  const q = priceBreakdown(deal);
+  return {
+    token: deal.token,
+    // A suspended seller's open links show as paused (no payments) rather than open.
+    status: deal.status === "open" && seller.suspended_at ? "paused" : deal.status,
+    seller: await publicSeller(ctx, seller),
+    item_title: deal.item_title,
+    item_description: deal.item_description,
+    item_condition: deal.item_condition,
+    quantity: deal.quantity,
+    photos: await dealPhotos(ctx, deal),
+    ships_from: deal.pickup_state,
+    delivery: { address: deal.delivery_address, landmark: deal.delivery_landmark, state: deal.delivery_state },
+    delivery_payer: deal.delivery_payer,
+    delivery_days: deal.delivery_days,
+    inspection_hours: deal.inspection_hours,
+    dispute_fee: deal.dispute_fee,
+    eta: deliveryEstimate(ctx.config, ctx.now(), deal),
+    expires_at: deal.expires_at,
+    fee_payer: deal.fee_payer,
+    promo_applied: Boolean(deal.promo_code),
+    // Made from a buyer's request: the buyer pays it with their own pay link, as they verified.
+    request: deal.request_id ? await requestSummary(ctx, deal.request_id) : null,
+    promo_kind: deal.promo_code === FREE_DEAL_CODE ? "free_deal" : deal.promo_code ? "early_access" : null,
+    price: {
+      item: q.itemPrice,
+      delivery: q.buyerDelivery,
+      delivery_full: q.deliveryFee,
+      platform_fee: q.buyerPlatformShare,
+      platform_fee_full: q.platformFee,
+      processing_fee: q.buyerProcessingShare,
+      total: q.buyerTotal
+    }
+  };
+}
+__name(publicDealView, "publicDealView");
+
+// src/core/receipts.js
+var ALPHABET = "ABCDEFGHJKMNPQRSTUVWXYZ23456789";
+var newCode = /* @__PURE__ */ __name(() => Array.from(crypto.getRandomValues(new Uint8Array(10)), (b) => ALPHABET[b % ALPHABET.length]).join(""), "newCode");
+var prettyCode = /* @__PURE__ */ __name((c) => `TG-${c.slice(0, 5)}-${c.slice(5)}`, "prettyCode");
+var cleanCode = /* @__PURE__ */ __name((c) => str(c).toUpperCase().replace(/^TG-?/, "").replace(/[^A-Z0-9]/g, ""), "cleanCode");
+var receiptUrl = /* @__PURE__ */ __name((ctx, code) => `${ctx.config.siteUrl}/receipt.html?c=${code}`, "receiptUrl");
+function itemLine(raw) {
+  const item = str(raw).replace(/\s+/g, " ");
+  if (item.length < 2 || item.length > 40) throw new UserError("Describe the item in 2 to 40 characters.");
+  if (/\d{7,}|@|https?:|www\./i.test(item.replace(/\s/g, ""))) throw new UserError("Leave out phone numbers, handles and links.");
+  return item;
+}
+__name(itemLine, "itemLine");
+async function eligibility(ctx, order) {
+  if (order.status !== "completed") return "after the order is completed";
+  if (await first(ctx.env, "SELECT id FROM disputes WHERE order_id = ?", order.id)) return null;
+  const payout = await first(ctx.env, "SELECT status FROM ledger WHERE order_id = ? AND kind = 'seller_payout' ORDER BY id DESC LIMIT 1", order.id);
+  if (payout?.status !== "success") return "once your payout has been sent";
+  return "ok";
+}
+__name(eligibility, "eligibility");
+async function receiptForSeller(ctx, order, deal) {
+  if (!ctx.config.statusReceipts) return null;
+  const when = await eligibility(ctx, order);
+  if (!when) return null;
+  const seller = await getSeller(ctx, order.seller_id);
+  const history = await sellerHistoryFor(ctx, seller);
+  return {
+    ready: when === "ok",
+    available: when === "ok" ? null : when,
+    code: order.receipt_code ? prettyCode(order.receipt_code) : null,
+    url: order.receipt_code ? receiptUrl(ctx, order.receipt_code) : null,
+    item_line: order.receipt_item || deal.item_title.slice(0, 40),
+    show_amount: Boolean(order.receipt_show_amount),
+    amount: deal.item_price,
+    state: order.delivery_state,
+    completed_at: order.closed_at,
+    seller: { business_name: seller.business_name, badge: badgeFor(ctx.config, seller, history), photo_url: await publicSellerPhoto(ctx, seller) }
+  };
+}
+__name(receiptForSeller, "receiptForSeller");
+async function saveReceipt(ctx, seller, orderId, input) {
+  if (!ctx.config.statusReceipts) throw new UserError("Status receipts aren\u2019t available yet.", 403);
+  const order = await first(ctx.env, "SELECT * FROM orders WHERE id = ? AND seller_id = ?", Number(orderId), seller.id);
+  if (!order) throw new UserError("Order not found.", 404);
+  const when = await eligibility(ctx, order);
+  if (when !== "ok") throw new UserError(when ? `You can make a receipt ${when}.` : "Receipts aren\u2019t available for orders that had a dispute.");
+  const item = itemLine(input.item_line);
+  const code = order.receipt_code || newCode();
+  await run(
+    ctx.env,
+    "UPDATE orders SET receipt_code = ?, receipt_item = ?, receipt_show_amount = ?, receipt_created_at = COALESCE(receipt_created_at, ?) WHERE id = ?",
+    code,
+    item,
+    input.show_amount === true ? 1 : 0,
+    iso(ctx.now()),
+    order.id
+  );
+  const deal = await first(ctx.env, "SELECT * FROM deals WHERE id = ?", order.deal_id);
+  return { receipt: await receiptForSeller(ctx, { ...order, receipt_code: code, receipt_item: item, receipt_show_amount: input.show_amount === true ? 1 : 0 }, deal) };
+}
+__name(saveReceipt, "saveReceipt");
+async function publicReceipt(ctx, rawCode) {
+  const code = cleanCode(rawCode);
+  const order = code.length === 10 && ctx.config.statusReceipts ? await first(ctx.env, "SELECT * FROM orders WHERE receipt_code = ?", code) : null;
+  if (!order) return code.length === 10 ? publicBuyerReceipt(ctx, code) : { found: false };
+  const seller = await getSeller(ctx, order.seller_id);
+  const deal = await first(ctx.env, "SELECT item_price FROM deals WHERE id = ?", order.deal_id);
+  const history = await sellerHistoryFor(ctx, seller);
+  return {
+    found: true,
+    kind: "seller",
+    // Still true unless the order was later refunded.
+    valid: order.status === "completed",
+    code: prettyCode(code),
+    item: order.receipt_item,
+    amount: order.receipt_show_amount ? deal.item_price : null,
+    state: order.delivery_state,
+    paid_at: order.paid_at,
+    completed_at: order.closed_at,
+    seller: {
+      business_name: seller.business_name,
+      badge: badgeFor(ctx.config, seller, history),
+      photo_url: await publicSellerPhoto(ctx, seller),
+      completed: history.completed,
+      since: seller.created_at
+    }
+  };
+}
+__name(publicReceipt, "publicReceipt");
+async function buyerCanShare(ctx, order, seller) {
+  if (!ctx.config.buyerReceipts || order.status !== "completed") return false;
+  if (await first(ctx.env, "SELECT id FROM disputes WHERE order_id = ?", order.id)) return false;
+  const phone = /* @__PURE__ */ __name((p2) => {
+    try {
+      return normalisePhone(p2);
+    } catch {
+      return p2;
+    }
+  }, "phone");
+  if (phone(order.buyer_phone) === phone(seller.phone) || namesMatch(order.buyer_name, seller.full_name)) return false;
+  return true;
+}
+__name(buyerCanShare, "buyerCanShare");
+var monthOf = /* @__PURE__ */ __name((d) => d ? String(d).slice(0, 7) : null, "monthOf");
+async function receiptForBuyer(ctx, order, deal) {
+  const seller = await getSeller(ctx, order.seller_id);
+  if (!await buyerCanShare(ctx, order, seller)) return null;
+  const history = await sellerHistoryFor(ctx, seller);
+  const photos = seller.buyer_photo_ok ? await dealPhotos(ctx, deal) : [];
+  return {
+    code: order.buyer_receipt_code ? prettyCode(order.buyer_receipt_code) : null,
+    url: order.buyer_receipt_code ? receiptUrl(ctx, order.buyer_receipt_code) : null,
+    item_line: order.buyer_receipt_item || deal.item_title.slice(0, 40),
+    show_amount: Boolean(order.buyer_receipt_show_amount),
+    show_state: Boolean(order.buyer_receipt_show_state),
+    amount: deal.item_price,
+    state: order.delivery_state,
+    month: monthOf(order.closed_at),
+    listing_photo: photos[0] || null,
+    seller: { business_name: seller.business_name, badge: badgeFor(ctx.config, seller, history) }
+  };
+}
+__name(receiptForBuyer, "receiptForBuyer");
+async function saveBuyerReceipt(ctx, order, input) {
+  if (!ctx.config.buyerReceipts) throw new UserError("Buyer receipts aren\u2019t available yet.", 403);
+  const seller = await getSeller(ctx, order.seller_id);
+  if (!await buyerCanShare(ctx, order, seller)) {
+    throw new UserError(order.status !== "completed" ? "You can share a receipt once the order is completed." : "A receipt isn\u2019t available for this order.");
+  }
+  const item = itemLine(input.item_line);
+  const code = order.buyer_receipt_code || newCode();
+  const showAmount = input.show_amount === true ? 1 : 0;
+  const showState = input.show_state === true ? 1 : 0;
+  await run(
+    ctx.env,
+    "UPDATE orders SET buyer_receipt_code = ?, buyer_receipt_item = ?, buyer_receipt_show_amount = ?, buyer_receipt_show_state = ?, buyer_receipt_created_at = COALESCE(buyer_receipt_created_at, ?) WHERE id = ?",
+    code,
+    item,
+    showAmount,
+    showState,
+    iso(ctx.now()),
+    order.id
+  );
+  const deal = await first(ctx.env, "SELECT * FROM deals WHERE id = ?", order.deal_id);
+  return { receipt: await receiptForBuyer(ctx, { ...order, buyer_receipt_code: code, buyer_receipt_item: item, buyer_receipt_show_amount: showAmount, buyer_receipt_show_state: showState }, deal) };
+}
+__name(saveBuyerReceipt, "saveBuyerReceipt");
+async function publicBuyerReceipt(ctx, code) {
+  const order = ctx.config.buyerReceipts ? await first(ctx.env, "SELECT * FROM orders WHERE buyer_receipt_code = ?", code) : null;
+  if (!order) return { found: false };
+  const seller = await getSeller(ctx, order.seller_id);
+  const deal = await first(ctx.env, "SELECT item_price FROM deals WHERE id = ?", order.deal_id);
+  const history = await sellerHistoryFor(ctx, seller);
+  return {
+    found: true,
+    kind: "buyer",
+    valid: order.status === "completed",
+    code: prettyCode(code),
+    item: order.buyer_receipt_item,
+    amount: order.buyer_receipt_show_amount ? deal.item_price : null,
+    state: order.buyer_receipt_show_state ? order.delivery_state : null,
+    month: monthOf(order.closed_at),
+    // Whether the payment partner checked the buyer's identity. Nothing else about the buyer.
+    buyer_verified: Boolean(order.buyer_party_id),
+    seller: {
+      business_name: seller.business_name,
+      badge: badgeFor(ctx.config, seller, history),
+      photo_url: await publicSellerPhoto(ctx, seller),
+      completed: history.completed,
+      since: seller.created_at
+    }
+  };
+}
+__name(publicBuyerReceipt, "publicBuyerReceipt");
+async function setBuyerPhotoOk(ctx, seller, input) {
+  const ok = input.ok !== false;
+  await run(ctx.env, "UPDATE sellers SET buyer_photo_ok = ? WHERE id = ?", ok ? 1 : 0, seller.id);
+  return { on: ctx.config.buyerReceipts, ok };
+}
+__name(setBuyerPhotoOk, "setBuyerPhotoOk");
 
 // src/core/checkstats.js
 init_db();
@@ -3965,6 +6028,42 @@ CREATE UNIQUE INDEX IF NOT EXISTS newsletter_email ON newsletter_subscribers(ema
   {
     "name": "0035_assistant.sql",
     "sql": "-- The TrustGap assistant: what people ask it (masked: no names, numbers or emails), for Admin, so the\n-- team can see what confuses people. Kept 90 days, then deleted by the timer.\nCREATE TABLE IF NOT EXISTS assistant_questions (\n  id INTEGER PRIMARY KEY,\n  page TEXT NOT NULL,\n  question TEXT NOT NULL,\n  verdict TEXT,\n  created_at TEXT NOT NULL\n);\nCREATE INDEX IF NOT EXISTS assistant_questions_created ON assistant_questions(created_at);\n"
+  },
+  {
+    "name": "0036_early_access_invites.sql",
+    "sql": "-- Early-access members and who invited whom (the Google Sheet still gets every sign-up).\nCREATE TABLE IF NOT EXISTS early_access (\n  id INTEGER PRIMARY KEY,\n  code TEXT NOT NULL UNIQUE,\n  name TEXT,\n  role TEXT,\n  phone TEXT UNIQUE,\n  email TEXT,\n  referred_by INTEGER REFERENCES early_access(id),\n  verified_at TEXT, -- when this person verified their phone on TrustGap (seller account or a paid order)\n  seller_rewards INTEGER NOT NULL DEFAULT 0, -- half-fee deals already given for their invites\n  created_at TEXT NOT NULL\n);\nCREATE INDEX IF NOT EXISTS early_access_email ON early_access(email);\nCREATE INDEX IF NOT EXISTS early_access_referred ON early_access(referred_by, verified_at);\n"
+  },
+  {
+    "name": "0037_early_access_soft_launch.sql",
+    "sql": "-- Invite-only soft launch: early-access members the admin lets in before launch; and their opt-out.\nALTER TABLE early_access ADD COLUMN access_granted_at TEXT;\nALTER TABLE early_access ADD COLUMN access_granted_by TEXT;\nALTER TABLE early_access ADD COLUMN unsubscribed_at TEXT;\n"
+  },
+  {
+    "name": "0038_buyer_requests.sql",
+    "sql": "-- Buyer-started deals: a buyer verifies themselves and sends the seller a request link; the seller\n-- fills in the item and the deal link goes back to the buyer to pay (BUYER_REQUESTS = on).\nCREATE TABLE IF NOT EXISTS deal_requests (\n  id INTEGER PRIMARY KEY,\n  token TEXT NOT NULL UNIQUE,            -- the seller's link: /seller/request.html?r=<token>\n  buyer_key_hash TEXT NOT NULL UNIQUE,   -- sha256 of the buyer's private key (their status page and pay link)\n  buyer_key_enc TEXT NOT NULL,           -- the key itself, encrypted, to text them their pay link later\n  item_title TEXT NOT NULL,\n  agreed_price INTEGER NOT NULL,         -- kobo, what the buyer says was agreed\n  note TEXT,\n  seller_hint TEXT,                      -- who the buyer is buying from (page or business name)\n  buyer_name TEXT NOT NULL,\n  buyer_phone TEXT NOT NULL,\n  buyer_email TEXT NOT NULL,\n  buyer_party_id TEXT,                   -- EscrowPay party from the identity check at the start\n  delivery_address TEXT NOT NULL,\n  delivery_landmark TEXT,\n  delivery_state TEXT NOT NULL,\n  refund_bank_code TEXT NOT NULL,\n  refund_bank_name TEXT NOT NULL,\n  refund_account_enc TEXT NOT NULL,\n  refund_account_last4 TEXT NOT NULL,\n  refund_account_name TEXT NOT NULL,\n  terms_accepted_at TEXT NOT NULL,\n  marketing_opt_in_at TEXT,\n  status TEXT NOT NULL DEFAULT 'open',   -- open, filled, cancelled (expired is worked out from expires_at)\n  seller_id INTEGER,\n  deal_id INTEGER,\n  filled_at TEXT,\n  cancelled_at TEXT,\n  expires_at TEXT NOT NULL,\n  created_at TEXT NOT NULL\n);\nCREATE INDEX IF NOT EXISTS idx_deal_requests_phone ON deal_requests (buyer_phone, created_at);\nALTER TABLE deals ADD COLUMN request_id INTEGER;\n"
+  },
+  {
+    "name": "0039_seller_photos.sql",
+    "sql": "-- A seller's profile photo or business logo (SELLER_PHOTOS = on). Every new photo is checked by the\n-- TrustGap team before buyers see it; until then the seller's initial is shown.\nCREATE TABLE IF NOT EXISTS seller_photos (\n  id INTEGER PRIMARY KEY,\n  seller_id INTEGER NOT NULL REFERENCES sellers(id),\n  status TEXT NOT NULL DEFAULT 'pending', -- pending, approved, rejected, replaced (a newer one was uploaded), removed\n  mime TEXT NOT NULL,\n  data BLOB NOT NULL,\n  sha256 TEXT NOT NULL,\n  bytes INTEGER NOT NULL,\n  reject_reason TEXT,\n  reviewed_by TEXT,\n  reviewed_at TEXT,\n  created_at TEXT NOT NULL\n);\nCREATE INDEX IF NOT EXISTS idx_seller_photos_seller ON seller_photos (seller_id, status);\nCREATE INDEX IF NOT EXISTS idx_seller_photos_status ON seller_photos (status, created_at);\n-- The approved photo buyers see (seller_photos.id), or NULL.\nALTER TABLE sellers ADD COLUMN photo_id INTEGER;\n"
+  },
+  {
+    "name": "0040_status_receipts.sql",
+    "sql": "-- Status receipts (STATUS_RECEIPTS = on): a seller can share a picture of a completed order on WhatsApp\n-- Status or Instagram Stories. Its code opens trustgap.co/receipt.html?c=<code>, which shows the real\n-- facts, so an edited or made-up receipt is easy to catch. Nothing about the buyer is shown.\nALTER TABLE orders ADD COLUMN receipt_code TEXT;\nALTER TABLE orders ADD COLUMN receipt_item TEXT;          -- what the seller chose to call the item\nALTER TABLE orders ADD COLUMN receipt_show_amount INTEGER NOT NULL DEFAULT 0;\nALTER TABLE orders ADD COLUMN receipt_created_at TEXT;\nCREATE UNIQUE INDEX IF NOT EXISTS idx_orders_receipt_code ON orders (receipt_code);\n"
+  },
+  {
+    "name": "0041_trust_profiles.sql",
+    "sql": "-- Trust profiles (TRUST_PROFILES = on): a public page for each verified seller at\n-- trustgap.co/s/<handle>, with their photo, verified name, badge, record and recent receipts.\n-- No phone numbers or bank details. The seller picks the handle.\nALTER TABLE sellers ADD COLUMN profile_handle TEXT;\nALTER TABLE sellers ADD COLUMN profile_handle_set_at TEXT;\nCREATE UNIQUE INDEX IF NOT EXISTS idx_sellers_profile_handle ON sellers (profile_handle);\n"
+  },
+  {
+    "name": "0042_buyer_receipts.sql",
+    "sql": "-- Buyer receipts (BUYER_RECEIPTS = on): after a completed order, the buyer can share a picture saying\n-- they bought safely with TrustGap. Price and delivery state are hidden unless the buyer shows them,\n-- and the check page shows only the month. Sellers can stop buyers using their listing photo.\nALTER TABLE orders ADD COLUMN buyer_receipt_code TEXT;\nALTER TABLE orders ADD COLUMN buyer_receipt_item TEXT;\nALTER TABLE orders ADD COLUMN buyer_receipt_show_amount INTEGER NOT NULL DEFAULT 0;\nALTER TABLE orders ADD COLUMN buyer_receipt_show_state INTEGER NOT NULL DEFAULT 0;\nALTER TABLE orders ADD COLUMN buyer_receipt_created_at TEXT;\nCREATE UNIQUE INDEX IF NOT EXISTS idx_orders_buyer_receipt_code ON orders (buyer_receipt_code);\nALTER TABLE sellers ADD COLUMN buyer_photo_ok INTEGER NOT NULL DEFAULT 1;\n"
+  },
+  {
+    "name": "0043_photos_in_r2.sql",
+    "sql": "-- Photos in Cloudflare R2 (when the Worker has an R2 bucket bound as PHOTOS). A photo moved to R2 keeps\n-- its row here (mime, sha256, size, checks) with in_r2 = 1 and an empty data column; the picture itself\n-- is the R2 object photos/<sha256>. Without the binding nothing changes.\nALTER TABLE deal_photos ADD COLUMN in_r2 INTEGER NOT NULL DEFAULT 0;\nALTER TABLE dispute_photos ADD COLUMN in_r2 INTEGER NOT NULL DEFAULT 0;\nALTER TABLE template_photos ADD COLUMN in_r2 INTEGER NOT NULL DEFAULT 0;\nALTER TABLE seller_photos ADD COLUMN in_r2 INTEGER NOT NULL DEFAULT 0;\n"
+  },
+  {
+    "name": "0044_requests_to_a_seller.sql",
+    "sql": "-- A buyer request started from a seller's trust profile goes to that seller only: TrustGap tells them\n-- directly, and no other seller can fill it in.\nALTER TABLE deal_requests ADD COLUMN for_seller_id INTEGER;\n"
   }
 ];
 
@@ -4013,594 +6112,23 @@ __name(ensureSchema, "ensureSchema");
 
 // src/routes/public.js
 init_http();
-
-// src/lib/money.js
-function nairaToKobo(input) {
-  const s = String(input ?? "").replace(/[,\s₦]/g, "");
-  if (!/^\d+(\.\d{1,2})?$/.test(s)) return null;
-  const [whole, frac = ""] = s.split(".");
-  return Number(whole) * 100 + Number(frac.padEnd(2, "0"));
-}
-__name(nairaToKobo, "nairaToKobo");
-function formatNaira(kobo) {
-  const naira2 = kobo / 100;
-  return "\u20A6" + naira2.toLocaleString("en-NG", {
-    minimumFractionDigits: kobo % 100 ? 2 : 0,
-    maximumFractionDigits: 2
-  });
-}
-__name(formatNaira, "formatNaira");
-function platformFee(itemPriceKobo, fee) {
-  const tier = fee.tierKobo || Infinity;
-  const above = Math.max(0, itemPriceKobo - tier);
-  const raw = ((itemPriceKobo - above) * fee.percent + above * (fee.percentAbove ?? fee.percent)) / 100;
-  const pf = Math.max(fee.minKobo, Math.round(raw / 100) * 100);
-  return fee.maxKobo ? Math.min(fee.maxKobo, pf) : pf;
-}
-__name(platformFee, "platformFee");
-var halfFee = /* @__PURE__ */ __name((feeKobo) => Math.round(feeKobo / 200) * 100, "halfFee");
-function processingCost(paymentKobo, payoutKobo, pc) {
-  const tier = pc.tierKobo || Infinity;
-  let pct = (Math.min(paymentKobo, tier) * pc.percent + Math.max(0, paymentKobo - tier) * (pc.percentAbove ?? pc.percent)) / 100;
-  if (pc.capKobo) pct = Math.min(pct, pc.capKobo);
-  const payout = payoutKobo > 0 ? pc.payoutTierKobo && payoutKobo > pc.payoutTierKobo ? pc.payoutLargeKobo : pc.payoutSmallKobo : 0;
-  return Math.round(pct) + (pc.fixedKobo || 0) + (payout || 0);
-}
-__name(processingCost, "processingCost");
-function refundFee(amountKobo, rf) {
-  if (!(amountKobo > 0) || !rf) return 0;
-  const fee = rf.tierKobo && amountKobo > rf.tierKobo ? rf.largeKobo : rf.smallKobo;
-  return Math.min(fee || 0, amountKobo);
-}
-__name(refundFee, "refundFee");
-function deliveryPrice(courierKobo, margin) {
-  if (!margin?.percent && !margin?.minKobo) return courierKobo;
-  let m = Math.round(courierKobo * (margin.percent || 0) / 100);
-  if (margin.capKobo) m = Math.min(m, margin.capKobo);
-  if (margin.minKobo) m = Math.max(m, margin.minKobo);
-  return Math.ceil((courierKobo + m) / 100) * 100;
-}
-__name(deliveryPrice, "deliveryPrice");
-function disputeFee(itemPriceKobo, d) {
-  if (!d?.maxKobo) return 0;
-  return Math.min(d.maxKobo, Math.max(d.minKobo, Math.round(itemPriceKobo * d.percent / 100 / 100) * 100));
-}
-__name(disputeFee, "disputeFee");
-var buyerPart = /* @__PURE__ */ __name((payer, amount) => payer === "buyer" ? amount : payer === "split" ? Math.ceil(amount / 200) * 100 : 0, "buyerPart");
-function splitCharges({ itemPrice, deliveryFee, deliveryPayer, feePayer, platformFee: pf, processingFee: pr }) {
-  const buyerDelivery = buyerPart(deliveryPayer, deliveryFee);
-  const buyerPlatformShare = buyerPart(feePayer, pf);
-  const buyerProcessingShare = buyerPart(feePayer, pr);
-  const buyerFeeShare = buyerPlatformShare + buyerProcessingShare;
-  return {
-    itemPrice,
-    deliveryFee,
-    platformFee: pf,
-    processingFee: pr,
-    buyerPlatformShare,
-    buyerProcessingShare,
-    buyerFeeShare,
-    sellerFeeShare: pf + pr - buyerFeeShare,
-    buyerDelivery,
-    sellerDelivery: deliveryFee - buyerDelivery,
-    buyerTotal: itemPrice + buyerDelivery + buyerFeeShare,
-    sellerPayout: itemPrice - (deliveryFee - buyerDelivery) - (pf + pr - buyerFeeShare)
-  };
-}
-__name(splitCharges, "splitCharges");
-
-// src/lib/states.js
-var STATES = [
-  "Abia",
-  "Adamawa",
-  "Akwa Ibom",
-  "Anambra",
-  "Bauchi",
-  "Bayelsa",
-  "Benue",
-  "Borno",
-  "Cross River",
-  "Delta",
-  "Ebonyi",
-  "Edo",
-  "Ekiti",
-  "Enugu",
-  "FCT",
-  "Gombe",
-  "Imo",
-  "Jigawa",
-  "Kaduna",
-  "Kano",
-  "Katsina",
-  "Kebbi",
-  "Kogi",
-  "Kwara",
-  "Lagos",
-  "Nasarawa",
-  "Niger",
-  "Ogun",
-  "Ondo",
-  "Osun",
-  "Oyo",
-  "Plateau",
-  "Rivers",
-  "Sokoto",
-  "Taraba",
-  "Yobe",
-  "Zamfara"
-];
-var ALIASES = { abuja: "FCT", "federal capital territory": "FCT", "fct abuja": "FCT", "abuja fct": "FCT", nassarawa: "Nasarawa" };
-function normaliseState(input) {
-  const s = String(input ?? "").trim().toLowerCase().replace(/\s+state$/, "").replace(/\s+/g, " ");
-  if (!s) return null;
-  if (ALIASES[s]) return ALIASES[s];
-  return STATES.find((st) => st.toLowerCase() === s) || null;
-}
-__name(normaliseState, "normaliseState");
-
-// src/routes/public.js
 init_crypto();
-
-// src/lib/terms.js
-init_crypto();
-var TERMS_VERSION = "2026-10-pilot-1";
-var TOS_VERSION = "2026-11-06";
-var TOS_DOCUMENTS = {
-  seller: ["legal/terms.html", "legal/seller-terms.html", "legal/privacy.html"],
-  buyer: ["legal/terms.html", "legal/disputes.html", "legal/privacy.html"]
-};
-var yes = /* @__PURE__ */ __name((v) => v === true || v === "yes", "yes");
-var acceptedTerms = /* @__PURE__ */ __name((input) => yes(input?.terms_accepted), "acceptedTerms");
-var RULES2 = /* @__PURE__ */ __name((deal) => [
-  "Your payment is held by TrustGap. The seller is not paid until the item is delivered and the inspection period ends.",
-  "Check the item at the door. Only give the rider your 4-digit delivery PIN if it matches this description.",
-  `After delivery you have ${deal.inspection_hours % 24 === 0 && deal.inspection_hours > 24 ? `${deal.inspection_hours / 24} days` : `${deal.inspection_hours} hours`} (set by the seller for this deal) to report a hidden problem. If you report nothing, the payment is expected to be released to the seller when that time ends. A report holds it for review.`,
-  `If the seller does not hand the item to the courier within ${deal.delivery_days} day(s), you get a full refund.`,
-  "Every refund is sent minus the bank transfer fee: \u20A640, or \u20A670 for a refund above \u20A650,000.",
-  "Wrong, fake, damaged or not-as-described item: the item goes back to the seller and you get a full refund.",
-  "If you refuse a correct item, the cost of delivery and return may be deducted from your refund. Every deduction is shown to you in writing.",
-  "Disputes are decided by TrustGap staff using evidence from both sides and the courier. You can appeal once by replying to the decision.",
-  ...deal.dispute_fee ? [`If TrustGap decides a dispute, whoever is found at fault (buyer or seller) pays a dispute fee of ${formatNaira(deal.dispute_fee)}. No fee is charged when the courier is at fault or no one is.`] : []
-], "RULES");
-async function snapshotTerms(deal, seller, photoHashes = [], promo = null, acknowledgedAt = null, tosAcceptedAt = null) {
-  const terms = {
-    version: TERMS_VERSION,
-    deal_token: deal.token,
-    seller: { business_name: seller.business_name, identity_verified: Boolean(seller.identity_verified_at) },
-    item: {
-      title: deal.item_title,
-      description: deal.item_description,
-      condition: deal.item_condition,
-      quantity: deal.quantity,
-      photos_sha256: photoHashes
-    },
-    money: {
-      item_price: deal.item_price,
-      delivery_fee: deal.delivery_fee,
-      delivery_payer: deal.delivery_payer,
-      dispute_fee: deal.dispute_fee || 0,
-      platform_fee: deal.platform_fee,
-      processing_fee: deal.processing_fee,
-      fee_payer: deal.fee_payer,
-      promo_code: promo?.code || deal.promo_code || null,
-      promo_discount: promo?.discount || 0,
-      buyer_total: deal.buyer_total - (promo?.discount || 0)
-    },
-    delivery: {
-      address: deal.delivery_address,
-      landmark: deal.delivery_landmark,
-      state: deal.delivery_state,
-      ships_from: deal.pickup_state,
-      ship_within_days: deal.delivery_days,
-      weight_kg: deal.weight_kg
-    },
-    inspection_hours: deal.inspection_hours,
-    rules: RULES2(deal),
-    // The change-of-mind notice the buyer accepted in a pop-up before continuing (exact wording).
-    buyer_acknowledgement: acknowledgedAt && { text: fillConsent("buyer", deal.delivery_fee, deal.dispute_fee), at: acknowledgedAt },
-    // The buyer ticked "I agree to the TrustGap Terms of Service" in step 1.
-    terms_of_service: tosAcceptedAt && { version: TOS_VERSION, documents: TOS_DOCUMENTS.buyer, at: tosAcceptedAt }
-  };
-  const json2 = JSON.stringify(terms);
-  return { json: json2, hash: await sha256Hex(json2) };
-}
-__name(snapshotTerms, "snapshotTerms");
-var CONSENTS = {
-  seller: {
-    title: "One last check before you send the link",
-    body: "Thank you for selling safely. Please make sure the item is in good condition, exactly as you agreed with the buyer. If the buyer reports a problem and TrustGap finds the item wasn\u2019t as described, the buyer is refunded and you pay for the delivery there and back: twice the delivery fee ({fee}), plus the dispute fee ({dispute}). An honest, careful description protects you too.",
-    confirm: "Yes, the item is as agreed"
-  },
-  buyer: {
-    title: "Before you pay: one important thing",
-    body: "We want this deal to go well for you. If the item arrives wrong, damaged, fake or not as described, you get a full refund and we\u2019ll help you through it. But once you pay, the seller sends the item, so if you change your mind, or refuse an item that matches this description, the delivery there and back is paid from your refund: twice the delivery fee ({fee}), plus the dispute fee ({dispute}) if TrustGap has to decide it. If you\u2019re unsure about anything, ask the seller first. It\u2019s completely fine to wait.",
-    confirm: "I understand. Continue"
-  }
-};
-var fillConsentBody = /* @__PURE__ */ __name((body, deliveryFeeKobo, disputeFeeKobo = 0) => (disputeFeeKobo ? body.replace("{dispute}", formatNaira(disputeFeeKobo)) : body.replace(/, plus the dispute fee \(\{dispute\}\)( if TrustGap has to decide it)?/, "")).replace("{fee}", formatNaira(2 * deliveryFeeKobo)), "fillConsentBody");
-var fillConsent = /* @__PURE__ */ __name((who, deliveryFeeKobo, disputeFeeKobo = 0) => `${CONSENTS[who].title} ${fillConsentBody(CONSENTS[who].body, deliveryFeeKobo, disputeFeeKobo)}`, "fillConsent");
 
 // src/core/sellers.js
 init_db();
 init_crypto();
-
-// src/lib/names.js
-var tokens = /* @__PURE__ */ __name((name) => String(name || "").toUpperCase().replace(/[^A-Z\s-]/g, " ").split(/[\s-]+/).filter((t) => t.length > 1), "tokens");
-function namesMatch(typedName, accountName) {
-  const typed = tokens(typedName);
-  const account = new Set(tokens(accountName));
-  if (typed.length < 2 || account.size === 0) return false;
-  const overlap = typed.filter((t) => account.has(t)).length;
-  return overlap >= Math.min(2, account.size);
-}
-__name(namesMatch, "namesMatch");
-var BUSINESS_WORDS = /* @__PURE__ */ new Set([
-  "LTD",
-  "LIMITED",
-  "PLC",
-  "NIG",
-  "NIGERIA",
-  "ENTERPRISE",
-  "ENTERPRISES",
-  "ENT",
-  "VENTURE",
-  "VENTURES",
-  "COMPANY",
-  "CO",
-  "INC",
-  "LLP",
-  "LP",
-  "GLOBAL",
-  "INTL",
-  "INTERNATIONAL",
-  "AND",
-  "THE",
-  "SERVICES",
-  "RC",
-  "BN"
-]);
-var businessTokens = /* @__PURE__ */ __name((name) => tokens(String(name || "").replace(/&/g, " AND ")).filter((t) => !BUSINESS_WORDS.has(t)), "businessTokens");
-function businessNamesMatch(registeredName, accountName) {
-  const reg = businessTokens(registeredName);
-  const acct = new Set(businessTokens(accountName));
-  if (!reg.length || !acct.size) return false;
-  const overlap = reg.filter((t) => acct.has(t)).length;
-  return overlap >= Math.min(2, reg.length, acct.size);
-}
-__name(businessNamesMatch, "businessNamesMatch");
-
-// src/core/sellers.js
 init_common();
 
-// src/core/inbox.js
-init_db();
-init_common();
-
-// src/core/announcements.js
+// src/core/early-access.js
 init_db();
 init_crypto();
 init_common();
-var AUDIENCES = { sellers: "Sellers", buyers: "Buyers", subscribers: "Newsletter subscribers", team: "Team members" };
-var CHANNELS = { banner: "Banner on their page", sms: "SMS", email: "Email" };
-var PAID = "('awaiting_payment', 'cancelled')";
-var SMS_PAGE = 160;
-var firstName = /* @__PURE__ */ __name((full) => String(full || "").trim().split(/\s+/)[0] || "", "firstName");
-function personalise(text, person = {}) {
-  if (!text) return text;
-  const first2 = person.first_name || "there";
-  return String(text).replace(/\{\s*first_?name\s*\}/gi, first2).replace(/\{\s*business_?name\s*\}/gi, person.business_name || first2).replace(/\{\s*name\s*\}/gi, first2);
-}
-__name(personalise, "personalise");
-var parseList = /* @__PURE__ */ __name((v, allowed) => [...new Set((Array.isArray(v) ? v : String(v || "").split(",")).map((x) => String(x).trim()).filter((x) => allowed[x]))], "parseList");
-var smsPages = /* @__PURE__ */ __name((text) => Math.max(1, Math.ceil(text.length / (text.length > SMS_PAGE ? 153 : SMS_PAGE))), "smsPages");
-var OPT_OUT_PREFIX = "unsub:";
-async function optOutToken(ctx, who) {
-  return `${who}.${(await hmac(ctx.config.appSecret, OPT_OUT_PREFIX + who)).slice(0, 10)}`;
-}
-__name(optOutToken, "optOutToken");
-var optOutUrl = /* @__PURE__ */ __name(async (ctx, who) => `${ctx.config.apiUrl}/u/${await optOutToken(ctx, who)}`, "optOutUrl");
-async function readOptOut(ctx, token) {
-  const [who, sig] = String(token || "").split(".");
-  if (!/^[sbl]\d+$/.test(who || "") || !sig) return null;
-  return await optOutToken(ctx, who) === `${who}.${sig}` ? who : null;
-}
-__name(readOptOut, "readOptOut");
-async function optOut(ctx, who) {
-  const id = Number(who.slice(1));
-  let phone = null, email = null, kind = "buyer";
-  if (who[0] === "l") {
-    const n = await first(ctx.env, "SELECT phone, email FROM newsletter_subscribers WHERE id = ?", id);
-    ({ phone = null, email = null } = n || {});
-    kind = "subscriber";
-  } else if (who[0] === "s") {
-    const s = await first(ctx.env, "SELECT phone, email FROM sellers WHERE id = ?", id);
-    ({ phone = null, email = null } = s || {});
-    kind = "seller";
-  } else {
-    const o = await first(ctx.env, "SELECT buyer_phone, buyer_email FROM orders WHERE id = ?", id);
-    phone = o?.buyer_phone || null;
-    email = o?.buyer_email || null;
-  }
-  const now = iso(ctx.now());
-  const mail = email ? String(email).toLowerCase() : "";
-  if (who[0] === "l") await run(ctx.env, "UPDATE newsletter_subscribers SET unsubscribed_at = ? WHERE id = ? AND unsubscribed_at IS NULL", now, id);
-  if (who[0] === "s") await run(ctx.env, "UPDATE sellers SET marketing_opt_in_at = NULL WHERE id = ?", id);
-  if (phone || mail) {
-    await run(ctx.env, "UPDATE newsletter_subscribers SET unsubscribed_at = ? WHERE unsubscribed_at IS NULL AND (phone = ? OR LOWER(email) = ?)", now, phone || "", mail);
-    await run(ctx.env, "UPDATE sellers SET marketing_opt_in_at = NULL WHERE phone = ? OR LOWER(email) = ?", phone || "", mail);
-    await run(ctx.env, "UPDATE orders SET buyer_marketing_opt_in_at = NULL WHERE buyer_phone = ? OR LOWER(buyer_email) = ?", phone || "", mail);
-  }
-  return kind;
-}
-__name(optOut, "optOut");
-async function people(ctx, { kind, audiences }) {
-  const marketing = kind === "marketing";
-  const out = [];
-  if (audiences.includes("sellers")) {
-    for (const s of await all(ctx.env, `SELECT id, phone, email, full_name, business_name FROM sellers WHERE phone_verified_at IS NOT NULL
-        ${marketing ? "AND marketing_opt_in_at IS NOT NULL AND suspended_at IS NULL" : ""}`)) {
-      out.push({ who: `s${s.id}`, audience: "sellers", phone: s.phone, email: s.email, first_name: firstName(s.full_name), business_name: s.business_name });
-    }
-  }
-  if (audiences.includes("buyers")) {
-    for (const o of await all(ctx.env, `SELECT id, buyer_phone, buyer_email, buyer_name, buyer_marketing_opt_in_at FROM orders
-        WHERE id IN (SELECT MAX(id) FROM orders WHERE status NOT IN ${PAID} GROUP BY buyer_phone)`)) {
-      if (marketing && !o.buyer_marketing_opt_in_at) continue;
-      out.push({ who: `b${o.id}`, audience: "buyers", phone: o.buyer_phone, email: o.buyer_email, first_name: firstName(o.buyer_name) });
-    }
-  }
-  if (audiences.includes("subscribers")) {
-    for (const n of await all(ctx.env, "SELECT id, phone, email, name FROM newsletter_subscribers WHERE unsubscribed_at IS NULL")) {
-      out.push({ who: `l${n.id}`, audience: "subscribers", phone: n.phone, email: n.email, first_name: firstName(n.name) });
-    }
-  }
-  if (audiences.includes("team") && !marketing) {
-    for (const t of await all(ctx.env, "SELECT id, phone, email, name FROM staff WHERE disabled_at IS NULL")) {
-      out.push({ who: `t${t.id}`, audience: "team", phone: t.phone, email: t.email, first_name: firstName(t.name) });
-    }
-  }
-  const seen = /* @__PURE__ */ new Set();
-  return out.filter((p2) => {
-    const key = p2.phone || p2.email;
-    if (!key || seen.has(key)) return false;
-    seen.add(key);
-    return true;
-  });
-}
-__name(people, "people");
-function readInput(input) {
-  const kind = input.kind === "marketing" ? "marketing" : "service";
-  const audiences = parseList(input.audiences, AUDIENCES).filter((a) => !(kind === "marketing" && a === "team"));
-  if (!audiences.length) throw new UserError(kind === "marketing" ? "Choose sellers and/or buyers (offers are never sent to the team)." : "Choose who it\u2019s for.");
-  const channels = parseList(input.channels, CHANNELS);
-  if (!channels.length) throw new UserError("Choose at least one way to send it.");
-  const title = requireLength(input.title, "Title", 3, 80);
-  const body = requireLength(input.body, "Message", 5, 1e3);
-  const sms = channels.includes("sms") ? requireLength(input.sms || `${title}. ${body}`, "SMS text", 5, 450) : null;
-  const link = str(input.link_url);
-  if (link && !/^https:\/\/\S+$/.test(link)) throw new UserError("The link must start with https://");
-  const days = Math.min(Math.max(Number(input.banner_days) || 14, 1), 90);
-  return { kind, audiences, channels, title, body, sms, link: link || null, days };
-}
-__name(readInput, "readInput");
-async function smsText(ctx, a, who, person = {}) {
-  const text = `TrustGap: ${personalise(a.sms, person).replace(/^TrustGap:\s*/i, "")}`;
-  return a.kind === "marketing" && /^[sb]/.test(who) || /^l/.test(who) ? `${text} Stop: ${await optOutUrl(ctx, who)}` : text;
-}
-__name(smsText, "smsText");
-async function emailText(ctx, a, who, person = {}) {
-  const lines = [personalise(a.body, person)];
-  if (a.link) lines.push("", a.link);
-  if (a.kind === "marketing" && /^[sb]/.test(who) || /^l/.test(who)) lines.push("", `Don\u2019t want these? Stop them here: ${await optOutUrl(ctx, who)}`);
-  return lines.join("\n");
-}
-__name(emailText, "emailText");
-async function previewAnnouncement(ctx, input) {
-  const a = readInput(input);
-  const list2 = await people(ctx, a);
-  const byAudience = Object.fromEntries(a.audiences.map((x) => [x, list2.filter((p2) => p2.audience === x).length]));
-  const smsTo = a.channels.includes("sms") ? list2.filter((p2) => p2.phone).length : 0;
-  const emailTo = a.channels.includes("email") ? list2.filter((p2) => p2.email).length : 0;
-  const sampleTo = list2.find((p2) => p2.phone) || {};
-  const sample = a.sms ? await smsText(ctx, a, sampleTo.who || (a.kind === "marketing" ? "s1" : "t1"), sampleTo) : null;
-  const pages = sample ? smsPages(sample) : 0;
-  const balance2 = JSON.parse((await first(ctx.env, "SELECT value FROM meta WHERE key = 'kudisms_balance'"))?.value || "null");
-  const cost = Math.round(smsTo * pages * ctx.config.smsPriceNaira);
-  const perRun = ctx.config.announcePerRun;
-  return {
-    ...a,
-    people: list2.length,
-    by_audience: byAudience,
-    sms_to: smsTo,
-    email_to: emailTo,
-    sms_sample: sample,
-    sample_name: sampleTo.first_name || null,
-    sms_pages: pages,
-    sms_cost_naira: cost,
-    sms_balance: balance2?.balance || null,
-    low_credit: balance2 ? Number(String(balance2.balance).replace(/[^\d.]/g, "")) < cost : false,
-    email_ready: Boolean(ctx.env.MAKE_WEBHOOK_URL || String(ctx.env.RESEND_API_KEY || "").trim()),
-    minutes: smsTo || emailTo ? Math.ceil(Math.max(smsTo, emailTo) / perRun) * 5 : 0
-  };
-}
-__name(previewAnnouncement, "previewAnnouncement");
-async function sendAnnouncement(ctx, input, by) {
-  const a = readInput(input);
-  if (input.confirm !== true) throw new UserError("Confirm the send first.");
-  const now = ctx.now();
-  const list2 = await people(ctx, a);
-  const id = await insert(ctx.env, "announcements", {
-    kind: a.kind,
-    audiences: JSON.stringify(a.audiences),
-    channels: JSON.stringify(a.channels),
-    title: a.title,
-    body: a.body,
-    sms: a.sms,
-    link_url: a.link,
-    created_by: by,
-    created_at: iso(now),
-    ends_at: a.channels.includes("banner") ? iso(new Date(now.getTime() + a.days * 864e5)) : iso(now),
-    recipients: list2.length
-  });
-  const wantSms = a.channels.includes("sms"), wantEmail = a.channels.includes("email");
-  const rows = [];
-  for (const p2 of list2) {
-    const phone = wantSms ? p2.phone : null, email = wantEmail ? p2.email : null;
-    if (!phone && !email) continue;
-    rows.push(insertStmt(ctx.env, "outbox", {
-      event: `announcement_${a.kind}`,
-      announcement_id: id,
-      to_phone: phone,
-      to_email: email,
-      sms: phone ? await smsText(ctx, a, p2.who, p2) : await emailText(ctx, a, p2.who, p2),
-      // The email body (Make uses `sms` as the email body when there's no phone); see providers/notify/make.js.
-      email_subject: email ? personalise(a.title, p2) : null,
-      email_body: email ? await emailText(ctx, a, p2.who, p2) : null,
-      sms_route: a.kind === "marketing" ? "bulk" : null,
-      status: "queued",
-      created_at: iso(now)
-    }));
-  }
-  for (let i = 0; i < rows.length; i += 50) await ctx.env.DB.batch(rows.slice(i, i + 50));
-  ctx.waitUntil(sendQueued(ctx));
-  return { id, queued: rows.length, people: list2.length };
-}
-__name(sendAnnouncement, "sendAnnouncement");
-async function testAnnouncement(ctx, input, who) {
-  const a = readInput(input);
-  const phone = a.channels.includes("sms") ? str(input.test_phone) || who.staff?.phone || ctx.config.adminAlertPhone || null : null;
-  const email = a.channels.includes("email") ? str(input.test_email) || who.staff?.email || null : null;
-  if (!phone && !email) throw new UserError("Type a phone number or email for the test.");
-  const { normalisePhone: normalisePhone2 } = await Promise.resolve().then(() => (init_common(), common_exports));
-  const me = { first_name: firstName(who.staff?.name || ""), business_name: who.staff ? null : "Your business" };
-  const id = await insert(ctx.env, "outbox", {
-    event: "announcement_test",
-    to_phone: phone ? normalisePhone2(phone) : null,
-    to_email: email,
-    sms: phone ? await smsText(ctx, a, a.kind === "marketing" ? "s0" : "t0", me) : await emailText(ctx, a, "s0", me),
-    email_subject: email ? `[Test] ${personalise(a.title, me)}` : null,
-    email_body: email ? await emailText(ctx, a, a.kind === "marketing" ? "s0" : "t0", me) : null,
-    sms_route: a.kind === "marketing" ? "bulk" : null,
-    status: "pending",
-    created_at: iso(ctx.now())
-  });
-  await deliver(ctx, id);
-  const row = await first(ctx.env, "SELECT status, last_error FROM outbox WHERE id = ?", id);
-  return { status: row.status, error: row.last_error, phone, email };
-}
-__name(testAnnouncement, "testAnnouncement");
-async function sendQueued(ctx, limit2 = ctx.config.announcePerRun) {
-  const ids = (await all(ctx.env, "SELECT id FROM outbox WHERE status = 'queued' ORDER BY id LIMIT ?", limit2)).map((r) => r.id);
-  if (!ids.length) return 0;
-  await run(ctx.env, `UPDATE outbox SET status = 'pending' WHERE status = 'queued' AND id IN (${ids.map(() => "?").join(",")})`, ...ids);
-  for (const id of ids) {
-    try {
-      await deliver(ctx, id);
-    } catch (err) {
-      console.error("announcement send failed", id, err.message);
-    }
-  }
-  return ids.length;
-}
-__name(sendQueued, "sendQueued");
-async function stopAnnouncement(ctx, id) {
-  const a = await first(ctx.env, "SELECT * FROM announcements WHERE id = ?", Number(id));
-  if (!a) throw new UserError("Announcement not found.", 404);
-  const now = iso(ctx.now());
-  await run(ctx.env, "UPDATE announcements SET stopped_at = COALESCE(stopped_at, ?), ends_at = ? WHERE id = ?", now, now, a.id);
-  const left = await run(ctx.env, "UPDATE outbox SET status = 'stopped' WHERE announcement_id = ? AND status = 'queued'", a.id);
-  return { stopped: true, not_sent: left.meta.changes };
-}
-__name(stopAnnouncement, "stopAnnouncement");
-var view = /* @__PURE__ */ __name((a, counts = {}) => ({
-  id: a.id,
-  kind: a.kind,
-  audiences: JSON.parse(a.audiences),
-  channels: JSON.parse(a.channels),
-  title: a.title,
-  body: a.body,
-  sms: a.sms,
-  link_url: a.link_url,
-  created_by: a.created_by,
-  created_at: a.created_at,
-  ends_at: a.ends_at,
-  stopped_at: a.stopped_at,
-  recipients: a.recipients,
-  counts
-}), "view");
-async function listAnnouncements(ctx) {
-  const rows = await all(ctx.env, "SELECT * FROM announcements ORDER BY id DESC LIMIT 100");
-  const counts = await all(ctx.env, "SELECT announcement_id id, status, COUNT(*) n FROM outbox WHERE announcement_id IS NOT NULL GROUP BY announcement_id, status");
-  return rows.map((a) => view(a, Object.fromEntries(counts.filter((c) => c.id === a.id).map((c) => [c.status, c.n]))));
-}
-__name(listAnnouncements, "listAnnouncements");
-async function bannersFor(ctx, audience, { optedIn = false, person = {} } = {}) {
-  const rows = await all(ctx.env, `SELECT * FROM announcements WHERE ends_at > ? AND stopped_at IS NULL AND channels LIKE '%"banner"%'
-      AND audiences LIKE ? ORDER BY id DESC LIMIT 3`, iso(ctx.now()), `%"${audience}"%`);
-  return rows.filter((a) => a.kind === "service" || optedIn).map((a) => ({ id: a.id, kind: a.kind, title: personalise(a.title, person), body: personalise(a.body, person), link_url: a.link_url, created_at: a.created_at }));
-}
-__name(bannersFor, "bannersFor");
-
-// src/core/inbox.js
-async function sellerInbox(ctx, seller) {
-  const now = iso(ctx.now());
-  const seen = seller.notifications_seen_at || "";
-  const me = { first_name: firstName(seller.full_name), business_name: seller.business_name };
-  const personal = await all(ctx.env, "SELECT * FROM notifications WHERE seller_id = ? ORDER BY id DESC LIMIT 30", seller.id);
-  const announced = await all(
-    ctx.env,
-    `SELECT * FROM announcements WHERE stopped_at IS NULL AND audiences LIKE '%"sellers"%'
-      AND (created_at >= ? OR ends_at > ?) ${seller.marketing_opt_in_at ? "" : "AND kind = 'service'"} ORDER BY id DESC LIMIT 30`,
-    seller.created_at || "",
-    now
-  );
-  const items = [
-    ...personal.map((n) => ({ key: `n${n.id}`, kind: n.kind === "welcome" ? "welcome" : "service", title: n.title, body: n.body, link_url: n.link_url, created_at: n.created_at, banner: true })),
-    ...announced.map((a) => ({
-      key: `a${a.id}`,
-      kind: a.kind,
-      title: personalise(a.title, me),
-      body: personalise(a.body, me),
-      link_url: a.link_url,
-      created_at: a.created_at,
-      banner: a.channels.includes('"banner"') && a.ends_at > now
-    }))
-  ].sort((x, y) => x.created_at < y.created_at ? 1 : x.created_at > y.created_at ? -1 : 0).slice(0, 40).map((x) => ({ ...x, unread: x.created_at > seen }));
-  return {
-    items,
-    unread: items.filter((x) => x.unread).length,
-    banner: items.find((x) => x.unread && x.banner) || null
-  };
-}
-__name(sellerInbox, "sellerInbox");
-async function markSeen(ctx, seller, upTo) {
-  const now = iso(ctx.now());
-  const t = upTo && !Number.isNaN(new Date(upTo).getTime()) ? iso(new Date(upTo)) : now;
-  const at = t > now ? now : t;
-  await run(ctx.env, "UPDATE sellers SET notifications_seen_at = ? WHERE id = ? AND (notifications_seen_at IS NULL OR notifications_seen_at < ?)", at, seller.id, at);
-  return { seen_at: at };
-}
-__name(markSeen, "markSeen");
-async function welcomeSeller(ctx, sellerId, businessName, fullName = "") {
-  const first2 = firstName(fullName);
-  await insert(ctx.env, "notifications", {
-    seller_id: sellerId,
-    kind: "welcome",
-    title: `Welcome to TrustGap, ${businessName}! \u{1F389}`,
-    body: `${first2 ? `Hi ${first2}, we\u2019re glad you\u2019re here. ` : ""}Your buyers can now pay ${businessName} safely: their money is held until they have the item, and you\u2019re paid after delivery.
-To get started: add the bank account you want to be paid into, verify your identity, then create your first payment link and share it on WhatsApp or Instagram.
-Notifications from TrustGap will always be here, under the bell.`,
-    link_url: `${ctx.config.siteUrl}/seller/settings.html`,
-    created_at: iso(ctx.now())
-  });
-}
-__name(welcomeSeller, "welcomeSeller");
+init_http();
 
 // src/emails/founder.js
 var NAVY2 = "#0B1B3D";
 var INK2 = "#1F2A44";
 var MUTED2 = "#4A5878";
-var GOLD2 = "#F4B740";
 var BG2 = "#F4F7FC";
 var LINE2 = "#DCE3EF";
 var esc2 = /* @__PURE__ */ __name((s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]), "esc");
@@ -4625,11 +6153,10 @@ function layout(ctx, { preheader, heading, body, footer }) {
 <div style="display:none;max-height:0;overflow:hidden;opacity:0">${esc2(preheader)}</div>
 <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="background:${BG2}"><tr><td align="center" style="padding:24px 12px">
 <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="max-width:580px;background:#FFFFFF;border-radius:14px;overflow:hidden;border:1px solid ${LINE2}">
-  <tr><td style="background:${NAVY2};padding:20px 28px;font:700 24px Arial,Helvetica,sans-serif;color:#FFFFFF">Trust<span style="font-weight:400">Gap</span>
-    <span style="float:right;font:600 12px Arial,Helvetica,sans-serif;color:${GOLD2};padding-top:8px">\u{1F512} Payment secured</span></td></tr>
+${emailHeader(site, "Payment secured")}
   <tr><td style="padding:28px 28px 8px">
     <table role="presentation" cellspacing="0" cellpadding="0" border="0"><tr>
-      <td style="padding-right:14px"><img src="${esc2(site)}/assets/images/founder.png" width="64" height="64" alt="Tubalcain M., founder of TrustGap" style="display:block;border-radius:50%;border:3px solid ${GOLD2}"></td>
+      <td style="padding-right:14px"><img src="${esc2(site)}/assets/images/founder.png" width="64" height="64" alt="Tubalcain M., founder of TrustGap" style="display:block;border-radius:50%;border:3px solid #4F8FD6"></td>
       <td style="font:14px/20px Arial,Helvetica,sans-serif;color:${MUTED2}"><strong style="color:${NAVY2};font-size:15px">Tubalcain M.</strong><br>Founder, TrustGap</td></tr></table>
     <h1 style="margin:22px 0 14px;font:700 24px/31px Arial,Helvetica,sans-serif;color:${NAVY2}">${esc2(heading)}</h1>
     ${body}
@@ -4646,8 +6173,8 @@ function layout(ctx, { preheader, heading, body, footer }) {
 }
 __name(layout, "layout");
 var storyHtml = /* @__PURE__ */ __name(() => STORY.map((s) => p(esc2(s))).join(""), "storyHtml");
-function sellerWelcomeEmail(ctx, { firstName: firstName2, businessName }) {
-  const site = ctx.config.siteUrl, first2 = firstName2 || "there";
+function sellerWelcomeEmail(ctx, { firstName: firstName3, businessName }) {
+  const site = ctx.config.siteUrl, first2 = firstName3 || "there";
   const subject = `Welcome to TrustGap, ${first2}: a note from our founder`;
   const benefits = [
     ["\u{1F91D}", "More buyers say yes", `Buyers don\u2019t have to \u201Cpay first and pray\u201D. Their money is held by TrustGap until they have the item, so they can buy from ${businessName || "you"} with confidence.`],
@@ -4693,8 +6220,8 @@ function sellerWelcomeEmail(ctx, { firstName: firstName2, businessName }) {
   return { subject, html: html2, text };
 }
 __name(sellerWelcomeEmail, "sellerWelcomeEmail");
-function newsletterWelcomeEmail(ctx, { firstName: firstName2, role, optOutUrl: optOutUrl2 }) {
-  const site = ctx.config.siteUrl, first2 = firstName2 || "there";
+function newsletterWelcomeEmail(ctx, { firstName: firstName3, role, optOutUrl: optOutUrl2 }) {
+  const site = ctx.config.siteUrl, first2 = firstName3 || "there";
   const subject = `You\u2019re in, ${first2}! Welcome to the TrustGap newsletter`;
   const forSeller = role === "seller" || role === "both", forBuyer = role === "buyer" || role === "both";
   const ctas = [
@@ -4732,8 +6259,261 @@ function newsletterWelcomeEmail(ctx, { firstName: firstName2, role, optOutUrl: o
   return { subject, html: html2, text };
 }
 __name(newsletterWelcomeEmail, "newsletterWelcomeEmail");
+function earlyAccessWelcomeEmail(ctx, { firstName: firstName3, role, code, inviteLink: inviteLink2, sellerCap, buyerCap, optOutUrl: optOutUrl2 }) {
+  const site = ctx.config.siteUrl, first2 = firstName3 || "there";
+  const subject = `You\u2019re on the TrustGap early-access list, ${first2}`;
+  const forSeller = role !== "buyer", forBuyer = role !== "seller";
+  const rewards = [
+    ...forSeller ? [["\u{1F3F7}\uFE0F", "As a seller", `a half-fee deal (50% off the TrustGap fee) for every friend who joins and then uses TrustGap, up to ${sellerCap}.`]] : [],
+    ...forBuyer ? [["\u{1F6CD}\uFE0F", "As a buyer", `one more use of your early-access code for every friend who joins and then uses TrustGap, up to ${buyerCap}.`]] : []
+  ];
+  const body = `${p(`Hi ${esc2(first2)},`)}
+    ${p("Thank you for joining the TrustGap early-access list. You\u2019re one of the first people to believe in what we\u2019re building, and that means a lot to me. Before we open, I want to tell you why TrustGap exists.")}
+    ${storyHtml()}
+    <h2 style="margin:22px 0 8px;font:700 18px Arial,Helvetica,sans-serif;color:${NAVY2}">What early access gets you</h2>
+    ${bullets([
+    ["\u{1F39F}\uFE0F", "Your early-access code: EARLYGAP", "50% off the TrustGap fee on your first deal. Sellers enter it when creating a link; buyers on step 1 of a seller\u2019s link."],
+    ["\u{1F4E3}", "You hear first", "We\u2019ll tell you the moment TrustGap opens, and some early members get in before everyone else."]
+  ])}
+    <h2 style="margin:22px 0 8px;font:700 18px Arial,Helvetica,sans-serif;color:${NAVY2}">Invite friends, earn rewards at launch</h2>
+    ${p(`Share your own invite link: <a href="${esc2(inviteLink2)}" style="color:#2350B0">${esc2(inviteLink2.replace(/^https?:\/\//, ""))}</a> (code <strong>${esc2(code)}</strong>). You get:`)}
+    ${bullets(rewards)}
+    ${button(`https://wa.me/?text=${encodeURIComponent(`I just joined TrustGap's early access: safer WhatsApp and Instagram deals, where your payment is held until delivery. Join with my link and get 50% off the TrustGap fee on your first deal: ${inviteLink2}`)}`, "Share on WhatsApp")}
+    ${p(`While you wait: <a href="${esc2(site)}/quiz.html" style="color:#2350B0">play Spot the Scam</a>, or <a href="${esc2(site)}/check.html" style="color:#2350B0">check a deal</a> before you pay anyone online.`)}
+    ${p("If you have a question, or a story of your own about buying or selling online, just reply to this email. I read every message.")}`;
+  const html2 = layout(ctx, {
+    preheader: "Why I built TrustGap, your early-access code and your invite link.",
+    heading: `Welcome to early access, ${first2} \u{1F680}`,
+    body,
+    footer: `You\u2019re getting this because you joined the TrustGap early-access list.${optOutUrl2 ? ` <a href="${esc2(optOutUrl2)}" style="color:${MUTED2}">Stop these emails</a>.` : ""}`
+  });
+  const text = [
+    `Hi ${first2},`,
+    "",
+    "Thank you for joining the TrustGap early-access list. Before we open, I want to tell you why TrustGap exists.",
+    "",
+    ...STORY.flatMap((s) => [s, ""]),
+    "Your early-access code: EARLYGAP (50% off the TrustGap fee on your first deal).",
+    "",
+    `Invite friends with your link: ${inviteLink2}`,
+    ...rewards.map(([, t, d]) => `- ${t}: ${d}`),
+    "",
+    "If you have a question, just reply to this email.",
+    "",
+    "With you,",
+    "Tubalcain M.",
+    "Founder, TrustGap",
+    ...optOutUrl2 ? ["", `Stop these emails: ${optOutUrl2}`] : []
+  ].join("\n");
+  return { subject, html: html2, text };
+}
+__name(earlyAccessWelcomeEmail, "earlyAccessWelcomeEmail");
+
+// src/core/early-access.js
+var phoneOf = /* @__PURE__ */ __name((v) => {
+  const m = String(v || "").replace(/[^\d+]/g, "").match(/^(?:\+?234|0)([789][01]\d{8})$/);
+  return m ? `+234${m[1]}` : null;
+}, "phoneOf");
+var emailOf = /* @__PURE__ */ __name((v) => {
+  const e = String(v || "").trim().toLowerCase();
+  return /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(e) && e.length <= 200 ? e : null;
+}, "emailOf");
+var firstName2 = /* @__PURE__ */ __name((name) => String(name || "").trim().split(/\s+/)[0].slice(0, 30) || "A friend", "firstName");
+var eaLink = /* @__PURE__ */ __name((ctx, code) => `${ctx.config.siteUrl}/early-access.html?ref=${encodeURIComponent(code)}`, "eaLink");
+async function newCode2(ctx, name) {
+  const base = String(name || "").toUpperCase().replace(/[^A-Z]/g, "").slice(0, 5) || "TG";
+  for (let i = 0; i < 8; i++) {
+    const code = `${base}${randomDigits(i < 4 ? 3 : 5)}`;
+    if (!await first(ctx.env, "SELECT id FROM early_access WHERE code = ?", code)) return code;
+  }
+  throw new Error("Could not create an invite code.");
+}
+__name(newCode2, "newCode");
+var findByContact = /* @__PURE__ */ __name(async (ctx, phone, email) => phone && await first(ctx.env, "SELECT * FROM early_access WHERE phone = ?", phone) || email && await first(ctx.env, "SELECT * FROM early_access WHERE email = ?", email) || null, "findByContact");
+async function joinEarlyAccess(ctx, fields) {
+  const phone = phoneOf(fields.phone);
+  const email = emailOf(fields.email);
+  if (!phone && !email) return null;
+  let row = await findByContact(ctx, phone, email);
+  if (row && !row.email && email && !await first(ctx.env, "SELECT id FROM early_access WHERE email = ?", email)) {
+    await run(ctx.env, "UPDATE early_access SET email = ? WHERE id = ? AND email IS NULL", email, row.id);
+    row = { ...row, email };
+    await sendWelcome(ctx, row);
+  }
+  if (!row) {
+    const inviter = fields.ref ? await first(ctx.env, "SELECT * FROM early_access WHERE code = ?", String(fields.ref).trim().toUpperCase().slice(0, 20)) : null;
+    const code = await newCode2(ctx, fields.name);
+    try {
+      await insert(ctx.env, "early_access", {
+        code,
+        name: String(fields.name || "").trim().slice(0, 60) || null,
+        role: String(fields.role || "").slice(0, 20) || null,
+        phone,
+        email,
+        referred_by: inviter?.id ?? null,
+        created_at: iso(ctx.now())
+      });
+    } catch (err) {
+      if (!/UNIQUE/i.test(String(err.message))) throw err;
+    }
+    row = await findByContact(ctx, phone, email);
+    if (row.email && row.code === code) await sendWelcome(ctx, row);
+    if (phone && await isRealUser(ctx, phone)) await verifyMember(ctx, phone);
+  }
+  return { code: row.code, link: eaLink(ctx, row.code) };
+}
+__name(joinEarlyAccess, "joinEarlyAccess");
+var isRealUser = /* @__PURE__ */ __name(async (ctx, phone) => Boolean(await first(ctx.env, "SELECT id FROM sellers WHERE phone = ? AND phone_verified_at IS NOT NULL", phone)) || Boolean(await first(ctx.env, "SELECT id FROM orders WHERE buyer_phone = ? AND paid_at IS NOT NULL", phone)), "isRealUser");
+var verifiedInvites = /* @__PURE__ */ __name(async (ctx, id) => (await first(ctx.env, "SELECT COUNT(*) n FROM early_access WHERE referred_by = ? AND verified_at IS NOT NULL", id)).n, "verifiedInvites");
+async function inviteInfo(ctx, code) {
+  const row = await first(ctx.env, "SELECT * FROM early_access WHERE code = ?", String(code || "").trim().toUpperCase().slice(0, 20));
+  if (!row) return { valid: false };
+  const joined = (await first(ctx.env, "SELECT COUNT(*) n FROM early_access WHERE referred_by = ?", row.id)).n;
+  const verified = await verifiedInvites(ctx, row.id);
+  const cfg = ctx.config.earlyAccess;
+  return {
+    valid: true,
+    code: row.code,
+    inviter: firstName2(row.name),
+    link: eaLink(ctx, row.code),
+    joined,
+    verified,
+    seller_cap: cfg.sellerCap,
+    buyer_cap: cfg.buyerCap,
+    seller_reward: Math.min(cfg.sellerCap, verified),
+    buyer_reward: Math.min(cfg.buyerCap, verified)
+  };
+}
+__name(inviteInfo, "inviteInfo");
+async function settleSeller(ctx, row) {
+  const seller = row.phone && await first(ctx.env, "SELECT * FROM sellers WHERE phone = ? AND phone_verified_at IS NOT NULL AND suspended_at IS NULL", row.phone);
+  if (!seller) return 0;
+  const owed = Math.min(ctx.config.earlyAccess.sellerCap, await verifiedInvites(ctx, row.id)) - row.seller_rewards;
+  if (owed <= 0) return 0;
+  const claim = await run(ctx.env, "UPDATE early_access SET seller_rewards = seller_rewards + ? WHERE id = ? AND seller_rewards = ?", owed, row.id, row.seller_rewards);
+  if (claim.meta.changes !== 1) return 0;
+  await grant(ctx, seller.id, owed, "early_access");
+  await ctx.notify.send({
+    event: "early_access_reward",
+    phone: seller.phone,
+    sms: `TrustGap: friends you invited to early access have joined. You\u2019ve earned ${owed === 1 ? "a half-fee deal" : `${owed} half-fee deals`} (50% off the TrustGap fee), used on your next link.`
+  });
+  return owed;
+}
+__name(settleSeller, "settleSeller");
+async function verifyMember(ctx, phone) {
+  const row = phone && await first(ctx.env, "SELECT * FROM early_access WHERE phone = ?", phone);
+  if (!row) return;
+  if (!row.verified_at) await run(ctx.env, "UPDATE early_access SET verified_at = ? WHERE id = ? AND verified_at IS NULL", iso(ctx.now()), row.id);
+  await settleSeller(ctx, row);
+  if (row.referred_by) {
+    const inviter = await first(ctx.env, "SELECT * FROM early_access WHERE id = ?", row.referred_by);
+    if (inviter) await settleSeller(ctx, inviter);
+  }
+}
+__name(verifyMember, "verifyMember");
+async function buyerCodeUses(ctx, phone) {
+  const row = phone && await first(ctx.env, "SELECT id FROM early_access WHERE phone = ?", phone);
+  return 1 + (row ? Math.min(ctx.config.earlyAccess.buyerCap, await verifiedInvites(ctx, row.id)) : 0);
+}
+__name(buyerCodeUses, "buyerCodeUses");
+async function sendWelcome(ctx, row) {
+  const mail = earlyAccessWelcomeEmail(ctx, {
+    firstName: firstName2(row.name) === "A friend" ? "" : firstName2(row.name),
+    role: row.role || "both",
+    code: row.code,
+    inviteLink: eaLink(ctx, row.code),
+    sellerCap: ctx.config.earlyAccess.sellerCap,
+    buyerCap: ctx.config.earlyAccess.buyerCap,
+    optOutUrl: await optOutUrl(ctx, `e${row.id}`)
+  });
+  await ctx.notify.send({ event: "early_access_welcome", email: row.email, sms: mail.text, emailSubject: mail.subject, emailHtml: mail.html });
+}
+__name(sendWelcome, "sendWelcome");
+async function mayCreateSellerAccount(ctx, phone) {
+  if (!ctx.config.softLaunch) return true;
+  return Boolean(await first(ctx.env, "SELECT id FROM early_access WHERE phone = ? AND access_granted_at IS NOT NULL", phone));
+}
+__name(mayCreateSellerAccount, "mayCreateSellerAccount");
+async function grantAccess(ctx, id, who) {
+  const row = await first(ctx.env, "SELECT * FROM early_access WHERE id = ?", Number(id));
+  if (!row) throw new UserError("Early-access member not found.", 404);
+  if (!row.phone) throw new UserError("This member gave only an email. TrustGap accounts need a phone number: ask them to join again with their WhatsApp number.");
+  if (row.access_granted_at) throw new UserError("This member already has access.", 409);
+  await run(ctx.env, "UPDATE early_access SET access_granted_at = ?, access_granted_by = ? WHERE id = ?", iso(ctx.now()), who.actor, row.id);
+  const site = ctx.config.siteUrl;
+  const seller = row.role !== "buyer";
+  const sms = seller ? `TrustGap: you\u2019re one of the first in! TrustGap is open for you before our public launch. Create your seller account with this phone number: ${site}/seller/signup.html?access=1 Your code EARLYGAP takes 50% off the fee on your first link.` : `TrustGap: you\u2019re one of the first in! Sellers you buy from can now send you TrustGap payment links before our public launch. Your code EARLYGAP takes 50% off the fee on your first deal. ${site}`;
+  await ctx.notify.send({ event: "early_access_granted", phone: row.phone, email: row.email, sms, emailSubject: "You\u2019re in: TrustGap is open for you" });
+  return { ok: true, granted_at: iso(ctx.now()) };
+}
+__name(grantAccess, "grantAccess");
+var topEarlyInviters = /* @__PURE__ */ __name((ctx, limit2 = 10) => all(
+  ctx.env,
+  `SELECT a.name, a.role, a.code, a.phone, a.email, COUNT(b.id) joined, SUM(CASE WHEN b.verified_at IS NOT NULL THEN 1 ELSE 0 END) verified
+   FROM early_access a JOIN early_access b ON b.referred_by = a.id GROUP BY a.id ORDER BY joined DESC, verified DESC LIMIT ?`,
+  limit2
+), "topEarlyInviters");
+
+// src/core/inbox.js
+init_db();
+init_common();
+async function sellerInbox(ctx, seller) {
+  const now = iso(ctx.now());
+  const seen = seller.notifications_seen_at || "";
+  const me = { first_name: firstName(seller.full_name), business_name: seller.business_name };
+  const personal = await all(ctx.env, "SELECT * FROM notifications WHERE seller_id = ? ORDER BY id DESC LIMIT 30", seller.id);
+  const announced = await all(
+    ctx.env,
+    `SELECT * FROM announcements WHERE stopped_at IS NULL AND audiences LIKE '%"sellers"%'
+      AND (created_at >= ? OR ends_at > ?) ${seller.marketing_opt_in_at ? "" : "AND kind = 'service'"} ORDER BY id DESC LIMIT 30`,
+    seller.created_at || "",
+    now
+  );
+  const items = [
+    ...personal.map((n) => ({ key: `n${n.id}`, kind: n.kind === "welcome" ? "welcome" : "service", title: n.title, body: n.body, link_url: n.link_url, created_at: n.created_at, banner: true })),
+    ...announced.map((a) => ({
+      key: `a${a.id}`,
+      kind: a.kind,
+      title: personalise(a.title, me),
+      body: personalise(a.body, me),
+      link_url: a.link_url,
+      created_at: a.created_at,
+      banner: a.channels.includes('"banner"') && a.ends_at > now
+    }))
+  ].sort((x, y) => x.created_at < y.created_at ? 1 : x.created_at > y.created_at ? -1 : 0).slice(0, 40).map((x) => ({ ...x, unread: x.created_at > seen }));
+  return {
+    items,
+    unread: items.filter((x) => x.unread).length,
+    banner: items.find((x) => x.unread && x.banner) || null
+  };
+}
+__name(sellerInbox, "sellerInbox");
+async function markSeen(ctx, seller, upTo) {
+  const now = iso(ctx.now());
+  const t = upTo && !Number.isNaN(new Date(upTo).getTime()) ? iso(new Date(upTo)) : now;
+  const at = t > now ? now : t;
+  await run(ctx.env, "UPDATE sellers SET notifications_seen_at = ? WHERE id = ? AND (notifications_seen_at IS NULL OR notifications_seen_at < ?)", at, seller.id, at);
+  return { seen_at: at };
+}
+__name(markSeen, "markSeen");
+async function welcomeSeller(ctx, sellerId, businessName, fullName = "") {
+  const first2 = firstName(fullName);
+  await insert(ctx.env, "notifications", {
+    seller_id: sellerId,
+    kind: "welcome",
+    title: `Welcome to TrustGap, ${businessName}`,
+    body: `${first2 ? `Hi ${first2}, we\u2019re glad you\u2019re here. ` : ""}Your buyers can now pay ${businessName} safely: their money is held until they have the item, and you\u2019re paid after delivery.
+To get started: add the bank account you want to be paid into, verify your identity, then create your first payment link and share it on WhatsApp or Instagram.
+Notifications from TrustGap will always be here, under the bell.`,
+    link_url: `${ctx.config.siteUrl}/seller/settings.html`,
+    created_at: iso(ctx.now())
+  });
+}
+__name(welcomeSeller, "welcomeSeller");
 
 // src/core/sellers.js
+var openRequest = /* @__PURE__ */ __name(async (ctx, token) => ctx.config.buyerRequests && str(token) && Boolean(await first(ctx.env, "SELECT id FROM deal_requests WHERE token = ? AND status = 'open' AND expires_at > ?", str(token), iso(ctx.now()))), "openRequest");
 async function sendCode(ctx, phone, email = null, { deliver: deliver2 = true } = {}) {
   const { otp } = ctx.config;
   const since = iso(new Date(ctx.now().getTime() - otp.windowMinutes * 6e4));
@@ -4771,6 +6551,9 @@ async function signup(ctx, input) {
   const email = validEmail(input.email);
   const existing = await first(ctx.env, "SELECT * FROM sellers WHERE phone = ?", phone);
   if (existing?.phone_verified_at) return { phone, ...await sendCode(ctx, phone, existing.email) };
+  if (!await mayCreateSellerAccount(ctx, phone) && !await openRequest(ctx, input.request)) {
+    throw Object.assign(new UserError("TrustGap is open by invitation only until our public launch. Join the early-access list and we\u2019ll let you in as soon as we can.", 403), { code: "invite_only" });
+  }
   if (!acceptedTerms(input)) throw new UserError("Tick the box to accept the TrustGap Terms of Service and Seller Terms. You can\u2019t create an account without accepting them.");
   const terms = { terms_accepted_at: iso(ctx.now()), terms_version: TOS_VERSION };
   const marketing = input.marketing_opt_in === true || input.marketing_opt_in === "yes" ? iso(ctx.now()) : null;
@@ -4782,14 +6565,14 @@ async function signup(ctx, input) {
     await welcomeSeller(ctx, id, businessName, fullName);
     await recordReferral(ctx, id, input.ref);
   }
-  return { phone, ...await sendCode(ctx, phone, email) };
+  return { phone, ...await sendCode(ctx, phone) };
 }
 __name(signup, "signup");
 async function requestLogin(ctx, input) {
   const phone = normalisePhone(input.phone);
   const seller = await first(ctx.env, "SELECT * FROM sellers WHERE phone = ?", phone);
   if (!seller) return { phone, ...await sendCode(ctx, phone, null, { deliver: false }) };
-  return { phone, ...await sendCode(ctx, phone, seller.email) };
+  return { phone, ...await sendCode(ctx, phone, seller.phone_verified_at ? seller.email : null) };
 }
 __name(requestLogin, "requestLogin");
 async function consumeCode(ctx, phone, code) {
@@ -4817,6 +6600,11 @@ async function verifyCode(ctx, input) {
   if (!seller) throw new UserError("That code is wrong or has expired. Request a new one.");
   if (!seller.phone_verified_at) {
     await update(ctx.env, "sellers", seller.id, { phone_verified_at: iso(ctx.now()) });
+    try {
+      await verifyMember(ctx, phone);
+    } catch (err) {
+      console.error("early-access verify", err.message);
+    }
     if (seller.email) {
       const mail = sellerWelcomeEmail(ctx, { firstName: firstName(seller.full_name), businessName: seller.business_name });
       await ctx.notify.send({ event: "seller_welcome_email", email: seller.email, sms: mail.text, emailSubject: mail.subject, emailHtml: mail.html });
@@ -4872,16 +6660,16 @@ async function adminLogin(ctx, input) {
     });
     return { token: await createSession(ctx, { isAdmin: true }) };
   }
-  const key = `admin:${phone}`;
+  const key2 = `admin:${phone}`;
   if (!str(input.code)) {
     const since = iso(new Date(ctx.now().getTime() - 15 * 6e4));
-    if ((await first(env, "SELECT COUNT(*) n FROM otps WHERE phone = ? AND created_at > ?", key, since)).n >= 3) {
+    if ((await first(env, "SELECT COUNT(*) n FROM otps WHERE phone = ? AND created_at > ?", key2, since)).n >= 3) {
       throw new UserError("Too many codes requested. Wait 15 minutes, or use your recovery code.", 429);
     }
     const code = randomDigits(6);
     await insert(env, "otps", {
-      phone: key,
-      code_hash: await hmac(ctx.config.appSecret, `otp:${key}:${code}`),
+      phone: key2,
+      code_hash: await hmac(ctx.config.appSecret, `otp:${key2}:${code}`),
       expires_at: iso(new Date(ctx.now().getTime() + ctx.config.otp.ttlMinutes * 6e4)),
       created_at: iso(ctx.now())
     });
@@ -4893,7 +6681,7 @@ async function adminLogin(ctx, input) {
     return { needs_code: true, phone_hint: `\u2022\u2022\u2022\u2022${phone.slice(-4)}`, ...ctx.config.testMode ? { dev_code: code } : {} };
   }
   try {
-    await consumeCode(ctx, key, str(input.code));
+    await consumeCode(ctx, key2, str(input.code));
   } catch (err) {
     await fail(err.message);
   }
@@ -5186,657 +6974,8 @@ async function confirmDebtPayment(ctx, txRef) {
 }
 __name(confirmDebtPayment, "confirmDebtPayment");
 
-// src/lib/eta.js
-var LAGOS_OFFSET = 60 * 6e4;
-var DAY = 24 * 60 * 6e4;
-var lagosDay = /* @__PURE__ */ __name((d) => new Date(d.getTime() + LAGOS_OFFSET).getUTCDay(), "lagosDay");
-function addWorkingDays(d, n) {
-  let t = new Date(d);
-  let left = n;
-  while (left > 0) {
-    t = new Date(t.getTime() + DAY);
-    if (![0, 6].includes(lagosDay(t))) left--;
-  }
-  return t;
-}
-__name(addWorkingDays, "addWorkingDays");
-var addHours2 = /* @__PURE__ */ __name((d, h) => new Date(d.getTime() + h * 60 * 6e4), "addHours");
-function transit(config, sameState, from) {
-  const t = config.eta;
-  return sameState ? [addHours2(from, t.sameStateHours[0]), addHours2(from, t.sameStateHours[1])] : [addWorkingDays(from, t.otherStateWorkingDays[0]), addWorkingDays(from, t.otherStateWorkingDays[1])];
-}
-__name(transit, "transit");
-function transitLabel(config, sameState) {
-  const t = config.eta;
-  if (sameState) {
-    const [a2, b2] = t.sameStateHours.map((h) => h / 24);
-    return `${a2}\u2013${b2} days after pickup within the state, up to ${t.sameStateRemoteHours / 24} for remote areas`;
-  }
-  const [a, b] = t.otherStateWorkingDays;
-  return `${a}\u2013${b} working days after pickup to another state`;
-}
-__name(transitLabel, "transitLabel");
-function deliveryEstimate(config, now, deal, order = null) {
-  if (order && (order.delivered_at || !["paid", "shipping"].includes(order.status))) return null;
-  const sameState = deal.pickup_state === (order?.delivery_state || deal.delivery_state);
-  let basis;
-  let early;
-  let late;
-  if (order?.picked_up_at) {
-    basis = "pickup";
-    [early, late] = transit(config, sameState, new Date(order.picked_up_at));
-  } else if (order?.dispatched_at) {
-    basis = "booked";
-    const booked = new Date(order.dispatched_at);
-    early = transit(config, sameState, booked)[0];
-    late = transit(config, sameState, addWorkingDays(booked, 1))[1];
-  } else if (order?.paid_at) {
-    basis = "paid";
-    early = transit(config, sameState, new Date(order.paid_at))[0];
-    late = transit(config, sameState, new Date(order.ship_by))[1];
-  } else {
-    basis = "quote";
-    early = transit(config, sameState, now)[0];
-    late = transit(config, sameState, addHours2(now, (deal.delivery_days || 1) * 24))[1];
-  }
-  if (late < now) late = addHours2(now, 24);
-  if (early < now) early = now;
-  return {
-    earliest: early.toISOString(),
-    latest: late.toISOString(),
-    basis,
-    same_state: sameState,
-    transit: transitLabel(config, sameState),
-    busy: Boolean(config.eta.busyUntil && now <= config.eta.busyUntil)
-  };
-}
-__name(deliveryEstimate, "deliveryEstimate");
-var fmt = /* @__PURE__ */ __name((d) => new Date(d).toLocaleDateString("en-NG", { timeZone: "Africa/Lagos", weekday: "short", day: "numeric", month: "short" }), "fmt");
-function estimateText(eta) {
-  if (!eta) return "";
-  const a = fmt(eta.earliest);
-  const b = fmt(eta.latest);
-  return a === b ? a : `${a} \u2013 ${b}`;
-}
-__name(estimateText, "estimateText");
-
 // src/routes/public.js
 init_common();
-
-// src/core/deals.js
-init_db();
-
-// src/lib/photos.js
-init_http();
-var MAX_PHOTOS = 4;
-var MAX_PHOTO_BYTES = 600 * 1024;
-async function parsePhotos(input, max = MAX_PHOTOS) {
-  const list2 = Array.isArray(input) ? input : input ? [input] : [];
-  if (list2.length > max) throw new UserError(`Add up to ${max} photos.`);
-  const photos = [];
-  for (const entry of list2) {
-    const item = entry && typeof entry === "object" ? entry.data : entry;
-    const meta = entry && typeof entry === "object" ? entry : {};
-    const m = /^data:image\/jpeg;base64,([A-Za-z0-9+/=]+)$/.exec(String(item));
-    if (!m) throw new UserError("Each photo must be a JPEG image. Try adding it again.");
-    let bytes;
-    try {
-      bytes = Uint8Array.from(atob(m[1]), (c) => c.charCodeAt(0));
-    } catch {
-      throw new UserError("A photo could not be read. Try adding it again.");
-    }
-    if (bytes.length > MAX_PHOTO_BYTES) throw new UserError("A photo is too large. Try a smaller one.");
-    const clean = stripJpegMetadata(bytes);
-    photos.push({
-      mime: "image/jpeg",
-      data: clean,
-      bytes: clean.length,
-      sha256: await sha256Bytes(clean),
-      phash: /^[0-9a-f]{16}$/.test(String(meta.phash || "")) ? meta.phash : null,
-      source: meta.source === "camera" ? "camera" : "upload",
-      stampToken: meta.source === "camera" ? String(meta.stamp_token || "").slice(0, 300) : null,
-      takenAt: meta.taken_at && !Number.isNaN(new Date(meta.taken_at).getTime()) ? new Date(meta.taken_at).toISOString() : null,
-      cameraInfo: meta.camera_info === true
-    });
-  }
-  return photos;
-}
-__name(parsePhotos, "parsePhotos");
-function stripJpegMetadata(b) {
-  if (b[0] !== 255 || b[1] !== 216) throw new UserError("Each photo must be a JPEG image. Try adding it again.");
-  const out = [b.subarray(0, 2)];
-  let i = 2;
-  let imageData = false;
-  while (i + 4 <= b.length) {
-    if (b[i] !== 255) throw new UserError("A photo is damaged. Try adding it again.");
-    const marker = b[i + 1];
-    if (marker === 218) {
-      out.push(b.subarray(i));
-      imageData = true;
-      break;
-    }
-    const len = b[i + 2] << 8 | b[i + 3];
-    if (len < 2 || i + 2 + len > b.length) throw new UserError("A photo is damaged. Try adding it again.");
-    if (marker !== 225 && marker !== 237 && marker !== 254) out.push(b.subarray(i, i + 2 + len));
-    i += 2 + len;
-  }
-  if (!imageData) throw new UserError("A photo is damaged. Try adding it again.");
-  const size = out.reduce((n, p2) => n + p2.length, 0);
-  const clean = new Uint8Array(size);
-  let at = 0;
-  for (const p2 of out) {
-    clean.set(p2, at);
-    at += p2.length;
-  }
-  return clean;
-}
-__name(stripJpegMetadata, "stripJpegMetadata");
-async function sha256Bytes(bytes) {
-  const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes));
-  return [...digest].map((x) => x.toString(16).padStart(2, "0")).join("");
-}
-__name(sha256Bytes, "sha256Bytes");
-var EVIDENCE_LINK_HOURS = 2;
-var photoUrls = /* @__PURE__ */ __name((ctx, deal, rows) => rows.map((p2) => `${ctx.config.apiUrl}/api/deals/${encodeURIComponent(deal.token)}/photos/${p2.position}?v=${p2.sha256.slice(0, 10)}`), "photoUrls");
-
-// src/core/promo.js
-init_db();
-init_common();
-var normaliseCode = /* @__PURE__ */ __name((v) => String(v ?? "").trim().toUpperCase().replace(/\s+/g, ""), "normaliseCode");
-async function checkPromo(ctx, input) {
-  const code = normaliseCode(input);
-  if (!code) return null;
-  const p2 = ctx.config.promo;
-  if (!p2.code || code !== p2.code) throw new UserError("That code isn\u2019t valid. Check it and try again.");
-  if (p2.endsAt && ctx.now() > p2.endsAt) throw new UserError("This early-access code has expired.");
-  const used = await first(ctx.env, `SELECT
-      (SELECT COUNT(*) FROM deals WHERE promo_code = ? AND status NOT IN ('expired', 'cancelled', 'replaced'))
-    + (SELECT COUNT(*) FROM orders WHERE promo_code = ? AND status NOT IN ('awaiting_payment', 'cancelled')) AS n`, code, code);
-  if (used.n >= p2.maxUses) throw new UserError("This early-access offer has been fully used.");
-  return code;
-}
-__name(checkPromo, "checkPromo");
-async function checkSellerPromo(ctx, seller, input, revising = null) {
-  const code = await checkPromo(ctx, input);
-  if (!code) return null;
-  const used = await first(
-    ctx.env,
-    "SELECT id FROM deals WHERE seller_id = ? AND promo_code = ? AND status NOT IN ('expired', 'cancelled', 'replaced') AND id IS NOT ?",
-    seller.id,
-    code,
-    revising
-  );
-  if (used) throw new UserError("You have already used your early-access code on another link.");
-  return code;
-}
-__name(checkSellerPromo, "checkSellerPromo");
-async function buyerUsedPromo(ctx, phone, code) {
-  return Boolean(await first(
-    ctx.env,
-    "SELECT id FROM orders WHERE buyer_phone = ? AND promo_code = ? AND status NOT IN ('awaiting_payment', 'cancelled')",
-    phone,
-    code
-  ));
-}
-__name(buyerUsedPromo, "buyerUsedPromo");
-
-// src/core/deals.js
-init_crypto();
-init_common();
-
-// src/core/templates.js
-init_db();
-init_common();
-var MAX_TEMPLATES = 50;
-var PAYERS = ["buyer", "seller", "split"];
-var toDataUrl = /* @__PURE__ */ __name((row) => `data:${row.mime};base64,${btoa(Array.from(new Uint8Array(row.data), (b) => String.fromCharCode(b)).join(""))}`, "toDataUrl");
-function templateFields(ctx, input) {
-  const itemPrice = nairaToKobo(input.item_price);
-  if (itemPrice == null || itemPrice < 500 * 100) throw new UserError("Price must be at least \u20A6500.");
-  const itemCondition = str(input.item_condition);
-  if (!CONDITIONS.includes(itemCondition)) throw new UserError("Choose the item condition.");
-  const quantity = Number(input.quantity || 1);
-  if (!Number.isInteger(quantity) || quantity < 1 || quantity > 100) throw new UserError("Quantity must be 1 to 100.");
-  const pickupState = normaliseState(input.pickup_state);
-  if (!pickupState) throw new UserError("Enter the state you ship from (one of the 36 states or FCT).");
-  const weightKg = Math.ceil(Number(input.weight_kg ?? 1));
-  if (!Number.isFinite(weightKg) || weightKg < 1 || weightKg > 100) throw new UserError("Parcel weight must be 1 to 100 kg.");
-  const deliveryDays = Number(input.delivery_days || 2);
-  if (!Number.isInteger(deliveryDays) || deliveryDays < 1 || deliveryDays > 7) throw new UserError("Ship-within must be 1 to 7 days.");
-  const inspectionHours = Number(input.inspection_hours || ctx.config.inspectionHours);
-  if (!INSPECTION_OPTIONS.includes(inspectionHours)) throw new UserError("Choose how long the buyer has to check the item.");
-  const expiresHours = Number(input.expires_hours || 24);
-  if (!EXPIRY_OPTIONS.includes(expiresHours)) throw new UserError("Choose when the link expires.");
-  const deliveryPayer = str(input.delivery_payer);
-  const feePayer = str(input.fee_payer);
-  if (!PAYERS.includes(deliveryPayer)) throw new UserError("Choose who pays for delivery.");
-  if (!PAYERS.includes(feePayer)) throw new UserError("Choose who pays the TrustGap fee.");
-  return {
-    item_title: requireLength(input.item_title, "Item name", 3, 120),
-    item_description: requireLength(input.item_description, "Description", 10, 1e3),
-    item_condition: itemCondition,
-    quantity,
-    item_price: itemPrice / 100,
-    // naira, as the form shows it
-    pickup_address: requireLength(input.pickup_address, "Pickup address", 10, 300),
-    pickup_state: pickupState,
-    weight_kg: weightKg,
-    fragile: input.fragile === true || input.fragile === "yes" || input.fragile === "on",
-    delivery_days: deliveryDays,
-    inspection_hours: inspectionHours,
-    expires_hours: expiresHours,
-    delivery_payer: deliveryPayer,
-    fee_payer: feePayer
-  };
-}
-__name(templateFields, "templateFields");
-var view2 = /* @__PURE__ */ __name((t, photos) => {
-  const fields = JSON.parse(t.fields);
-  return {
-    id: t.id,
-    name: t.name,
-    ...fields,
-    photo_count: t.photo_count,
-    used_count: t.used_count,
-    last_used_at: t.last_used_at,
-    created_at: t.created_at,
-    updated_at: t.updated_at,
-    ...photos ? { photos } : {}
-  };
-}, "view");
-async function ownTemplate(ctx, seller, id) {
-  const t = await first(ctx.env, "SELECT * FROM deal_templates WHERE id = ? AND seller_id = ? AND deleted_at IS NULL", Number(id), seller.id);
-  if (!t) throw new UserError("Template not found.", 404);
-  return t;
-}
-__name(ownTemplate, "ownTemplate");
-async function listTemplates(ctx, seller) {
-  const rows = await all(ctx.env, "SELECT * FROM deal_templates WHERE seller_id = ? AND deleted_at IS NULL ORDER BY COALESCE(last_used_at, updated_at) DESC", seller.id);
-  const out = [];
-  for (const t of rows) {
-    const thumb = await first(ctx.env, "SELECT mime, data FROM template_photos WHERE template_id = ? ORDER BY position LIMIT 1", t.id);
-    out.push({ ...view2(t), thumb: thumb ? toDataUrl(thumb) : null });
-  }
-  return out;
-}
-__name(listTemplates, "listTemplates");
-async function getTemplate(ctx, seller, id) {
-  const t = await ownTemplate(ctx, seller, id);
-  const photos = (await all(ctx.env, "SELECT mime, data FROM template_photos WHERE template_id = ? ORDER BY position", t.id)).map(toDataUrl);
-  return view2(t, photos);
-}
-__name(getTemplate, "getTemplate");
-async function saveTemplate(ctx, seller, input, id = null) {
-  const existing = id ? await ownTemplate(ctx, seller, id) : null;
-  let source = input;
-  let fromDeal = null;
-  if (!existing && input.from_deal) {
-    fromDeal = await first(ctx.env, "SELECT * FROM deals WHERE id = ? AND seller_id = ?", Number(input.from_deal), seller.id);
-    if (!fromDeal) throw new UserError("Link not found.", 404);
-    source = {
-      ...fromDeal,
-      item_price: fromDeal.item_price / 100,
-      inspection_hours: fromDeal.inspection_hours,
-      expires_hours: Math.max(...EXPIRY_OPTIONS.filter((h) => h <= Math.round((new Date(fromDeal.expires_at) - new Date(fromDeal.created_at)) / 36e5)), EXPIRY_OPTIONS[0])
-    };
-  }
-  const fields = templateFields(ctx, source);
-  const name = str(input.name).slice(0, 60) || fields.item_title.slice(0, 60);
-  if (name.length < 2) throw new UserError("Give the template a short name.");
-  const photos = await parsePhotos(input.photos);
-  const now = iso(ctx.now());
-  if (!existing) {
-    const count2 = (await first(ctx.env, "SELECT COUNT(*) n FROM deal_templates WHERE seller_id = ? AND deleted_at IS NULL", seller.id)).n;
-    if (count2 >= MAX_TEMPLATES) throw new UserError(`You can keep up to ${MAX_TEMPLATES} templates. Delete one you no longer use first.`);
-  }
-  const photoCount = photos.length || existing?.photo_count || (fromDeal ? (await first(ctx.env, "SELECT COUNT(*) n FROM deal_photos WHERE deal_id = ?", fromDeal.id)).n : 0);
-  if (!photoCount) {
-    throw new UserError(fromDeal ? "That link\u2019s photos are no longer kept (unpaid links lose them after a while). Add photos to save it as a template." : "Add at least one photo of the item.");
-  }
-  let templateId = existing?.id;
-  if (existing) {
-    await update(ctx.env, "deal_templates", existing.id, { name, fields: JSON.stringify(fields), photo_count: photoCount, updated_at: now });
-  } else {
-    templateId = await insert(ctx.env, "deal_templates", { seller_id: seller.id, name, fields: JSON.stringify(fields), photo_count: photoCount, created_at: now, updated_at: now });
-  }
-  if (photos.length) {
-    await ctx.env.DB.batch([
-      stmt(ctx.env, "DELETE FROM template_photos WHERE template_id = ?", templateId),
-      ...photos.map((ph, i) => stmt(
-        ctx.env,
-        "INSERT INTO template_photos (template_id, position, mime, data, sha256, bytes, phash, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-        templateId,
-        i + 1,
-        ph.mime,
-        ph.data,
-        ph.sha256,
-        ph.bytes,
-        ph.phash,
-        now
-      ))
-    ]);
-  } else if (fromDeal) {
-    await run(ctx.env, `INSERT INTO template_photos (template_id, position, mime, data, sha256, bytes, phash, created_at)
-      SELECT ?, position, mime, data, sha256, bytes, phash, ? FROM deal_photos WHERE deal_id = ?`, templateId, now, fromDeal.id);
-  }
-  return getTemplate(ctx, seller, templateId);
-}
-__name(saveTemplate, "saveTemplate");
-async function deleteTemplate(ctx, seller, id) {
-  const t = await ownTemplate(ctx, seller, id);
-  await ctx.env.DB.batch([
-    stmt(ctx.env, "UPDATE deal_templates SET deleted_at = ? WHERE id = ?", iso(ctx.now()), t.id),
-    stmt(ctx.env, "DELETE FROM template_photos WHERE template_id = ?", t.id)
-  ]);
-  return { ok: true };
-}
-__name(deleteTemplate, "deleteTemplate");
-async function photoSource(ctx, seller, input) {
-  if (input.template_id) {
-    const t = await ownTemplate(ctx, seller, input.template_id);
-    return { templateId: t.id, count: t.photo_count, from: "template_photos", where: "template_id", id: t.id };
-  }
-  if (input.copy_of) {
-    const d = await first(ctx.env, "SELECT id FROM deals WHERE id = ? AND seller_id = ?", Number(input.copy_of), seller.id);
-    if (!d) throw new UserError("The link you are copying was not found.", 404);
-    const n = (await first(ctx.env, "SELECT COUNT(*) n FROM deal_photos WHERE deal_id = ?", d.id)).n;
-    return { copiedFrom: d.id, count: n, from: "deal_photos", where: "deal_id", id: d.id };
-  }
-  return null;
-}
-__name(photoSource, "photoSource");
-
-// src/core/deals.js
-init_common();
-var PAYERS2 = ["buyer", "seller", "split"];
-function pricingInput(ctx, input, seller) {
-  const itemPrice = nairaToKobo(input.item_price);
-  if (itemPrice == null || itemPrice < 500 * 100) throw new UserError("Price must be at least \u20A6500.");
-  const limit2 = dealLimit(ctx, seller);
-  if (itemPrice > limit2) {
-    throw Object.assign(new UserError(`Deals above ${formatNaira(limit2)} get a more secure link, set up with TrustGap support. Contact support with the item and the price, and we\u2019ll arrange it with you.`), { code: "needs_support", limit: limit2 });
-  }
-  const pickupState = normaliseState(input.pickup_state);
-  if (!pickupState) throw new UserError("Enter the state you ship from (one of the 36 states or FCT).");
-  const deliveryState = normaliseState(input.delivery_state);
-  if (!deliveryState) throw new UserError("Enter the buyer's state (one of the 36 states or FCT).");
-  const weightKg = Math.ceil(Number(input.weight_kg ?? 1));
-  if (!Number.isFinite(weightKg) || weightKg < 1 || weightKg > 100) throw new UserError("Parcel weight must be 1 to 100 kg.");
-  const deliveryPayer = str(input.delivery_payer);
-  const feePayer = str(input.fee_payer);
-  if (!PAYERS2.includes(deliveryPayer)) throw new UserError("Choose who pays for delivery.");
-  if (!PAYERS2.includes(feePayer)) throw new UserError("Choose who pays the TrustGap fee.");
-  return { itemPrice, pickupState, deliveryState, weightKg, deliveryPayer, feePayer };
-}
-__name(pricingInput, "pricingInput");
-var ESCROWPAY_ITEM_LIMIT = 9e8;
-var dealLimit = /* @__PURE__ */ __name((ctx, seller) => {
-  const limit2 = Math.max(ctx.config.maxDealKobo, seller?.deal_limit || 0);
-  return ctx.payments?.name === "escrowpay" ? Math.min(limit2, ESCROWPAY_ITEM_LIMIT) : limit2;
-}, "dealLimit");
-var ourDeliveryPrice = /* @__PURE__ */ __name((ctx, courierKobo) => deliveryPrice(courierKobo, ctx.config.deliveryMargin), "ourDeliveryPrice");
-var dealFee = /* @__PURE__ */ __name((ctx, itemPrice, { promo = false, free = false } = {}) => {
-  const full = platformFee(itemPrice, ctx.config.fee);
-  return promo || free ? halfFee(full) : full;
-}, "dealFee");
-async function priceDeal(ctx, p2, { promo = false, free = false } = {}) {
-  let courierCost;
-  try {
-    ({ feeKobo: courierCost } = await ctx.logistics.quote({ pickupState: p2.pickupState, dropoffState: p2.deliveryState, weightKg: p2.weightKg }));
-  } catch (err) {
-    throw new UserError(`We couldn't get a delivery price right now (${err.message}). Please try again in a moment.`, 503);
-  }
-  const deliveryFee = ourDeliveryPrice(ctx, courierCost);
-  const minPrice = ctx.config.minPriceDeliveryMultiple * deliveryFee;
-  if (minPrice && p2.itemPrice < minPrice) {
-    throw new UserError(`For delivery to ${p2.deliveryState} (${formatNaira(deliveryFee)}), the item price must be at least ${formatNaira(minPrice)}: ${ctx.config.minPriceDeliveryMultiple === 2 ? "twice" : `${ctx.config.minPriceDeliveryMultiple} times`} the delivery fee, so a return is always covered.`);
-  }
-  const pf = dealFee(ctx, p2.itemPrice, { promo, free });
-  const q = splitCharges({ itemPrice: p2.itemPrice, deliveryFee, deliveryPayer: p2.deliveryPayer, feePayer: p2.feePayer, platformFee: pf, processingFee: 0 });
-  if (q.sellerPayout <= 0) {
-    throw new UserError(`Delivery to ${p2.deliveryState} plus fees is more than you would receive. Adjust the price or who pays.`);
-  }
-  return { q, courierCost };
-}
-__name(priceDeal, "priceDeal");
-async function previewDeal(ctx, input, seller) {
-  if (seller.suspended_at) throw new UserError("Your account is suspended, so you can\u2019t create links. Contact TrustGap support.");
-  const p2 = pricingInput(ctx, input, seller);
-  const revising = input.replaces ? Number(input.replaces) : null;
-  const promo = await checkSellerPromo(ctx, seller, input.promo_code, revising);
-  const free = promo ? null : await useFreeDeal(ctx, seller, input, revising);
-  const { q } = await priceDeal(ctx, p2, { promo: Boolean(promo), free: Boolean(free) });
-  const saving = platformFee(p2.itemPrice, ctx.config.fee) - q.platformFee;
-  return {
-    pickup_state: p2.pickupState,
-    delivery_state: p2.deliveryState,
-    price: q,
-    dispute_fee: disputeFee(p2.itemPrice, ctx.config.disputeFee),
-    eta: deliveryEstimate(ctx.config, ctx.now(), { pickup_state: p2.pickupState, delivery_state: p2.deliveryState, delivery_days: Number(input.delivery_days) || 2 }),
-    promo: promo ? { code: promo, saving } : free ? { code: FREE_DEAL_CODE, saving, free_deal: true, left: await freeDealsLeft(ctx, seller.id) } : null,
-    free_deals: await freeDealsLeft(ctx, seller.id)
-  };
-}
-__name(previewDeal, "previewDeal");
-async function useFreeDeal(ctx, seller, input, revising) {
-  if (input.use_free_deal === "no" || input.use_free_deal === false) return null;
-  return availableFreeDeal(ctx, seller, revising);
-}
-__name(useFreeDeal, "useFreeDeal");
-async function createDeal(ctx, seller, input) {
-  if (seller.suspended_at) throw new UserError("Your account is suspended. Contact support.");
-  if (!seller.payout_verified_at) throw new UserError("Add and verify your payout bank account before creating links.");
-  if ((ctx.config.requireSellerId || ctx.config.identityProvider === "escrowpay") && !identityOk(ctx.config, seller)) {
-    throw new UserError(seller.identity_verified_at ? "TrustGap\u2019s payment partner needs to verify you once more. Open Settings and verify your identity again before creating links." : `Verify your identity with your ${seller.seller_type === "business" ? "CAC number" : "NIN"} before creating links.`);
-  }
-  if (seller.amount_owed > 0) {
-    throw new UserError(`You owe ${formatNaira(seller.amount_owed)} from a past dispute. Settle it before creating new links.`);
-  }
-  const itemTitle = requireLength(input.item_title, "Item name", 3, 120);
-  const itemDescription = requireLength(input.item_description, "Description", 10, 1e3);
-  const itemCondition = str(input.item_condition);
-  if (!CONDITIONS.includes(itemCondition)) throw new UserError("Choose the item condition.");
-  const quantity = Number(input.quantity || 1);
-  if (!Number.isInteger(quantity) || quantity < 1 || quantity > 100) throw new UserError("Quantity must be 1 to 100.");
-  const pickupAddress = requireLength(input.pickup_address, "Pickup address", 10, 300);
-  const deliveryAddress = requireLength(input.delivery_address, "Buyer's delivery address", 10, 300);
-  const deliveryLandmark = str(input.delivery_landmark).slice(0, 200);
-  const fragile = input.fragile === true || input.fragile === "yes" || input.fragile === "on";
-  const deliveryDays = Number(input.delivery_days || 2);
-  if (!Number.isInteger(deliveryDays) || deliveryDays < 1 || deliveryDays > 7) throw new UserError("Ship-within must be 1 to 7 days.");
-  const inspectionHours = Number(input.inspection_hours || ctx.config.inspectionHours);
-  if (!INSPECTION_OPTIONS.includes(inspectionHours)) throw new UserError("Choose how long the buyer has to check the item: 12 hours, 24 hours, 2 days or 3 days.");
-  const expiresHours = Number(input.expires_hours || 24);
-  if (!EXPIRY_OPTIONS.includes(expiresHours)) throw new UserError("Choose when the link expires.");
-  const photos = await parsePhotos(input.photos);
-  const old = input.replaces ? await first(ctx.env, "SELECT * FROM deals WHERE id = ? AND seller_id = ?", Number(input.replaces), seller.id) : null;
-  const replaced = old && old.status === "open" ? old : null;
-  const copyPhotosFrom = !photos.length && replaced?.photo_count ? replaced : null;
-  const source = !replaced ? await photoSource(ctx, seller, input) : null;
-  const sourcePhotos = !photos.length && !copyPhotosFrom && source?.count ? source : null;
-  const photoCount = photos.length || copyPhotosFrom?.photo_count || sourcePhotos?.count || 0;
-  if (!photoCount) throw new UserError("Add at least one photo of the item, so the buyer can see what they are paying for.");
-  const p2 = pricingInput(ctx, input, seller);
-  const promo = await checkSellerPromo(ctx, seller, input.promo_code, replaced?.id ?? null);
-  const free = promo ? null : await useFreeDeal(ctx, seller, input, replaced?.id ?? null);
-  const { q, courierCost } = await priceDeal(ctx, p2, { promo: Boolean(promo), free: Boolean(free) });
-  const dFee = disputeFee(p2.itemPrice, ctx.config.disputeFee);
-  if (input.condition_confirmed !== true && input.condition_confirmed !== "yes") {
-    throw new UserError("Confirm that the item is in good condition, exactly as agreed with the buyer.");
-  }
-  const now = ctx.now();
-  const token = randomToken(12);
-  const statements = [];
-  let replacesId = null;
-  if (replaced) {
-    replacesId = replaced.id;
-    statements.push(stmt(ctx.env, "UPDATE deals SET status = 'replaced' WHERE id = ? AND status = 'open'", replaced.id));
-  }
-  statements.push(
-    insertStmt(ctx.env, "deals", {
-      token,
-      seller_id: seller.id,
-      replaces_deal_id: replacesId,
-      template_id: source?.templateId || null,
-      copied_from_deal_id: source?.copiedFrom || null,
-      item_title: itemTitle,
-      item_description: itemDescription,
-      item_condition: itemCondition,
-      quantity,
-      item_price: p2.itemPrice,
-      pickup_address: pickupAddress,
-      pickup_zone: p2.pickupState,
-      // legacy column, kept filled
-      pickup_state: p2.pickupState,
-      weight_kg: p2.weightKg,
-      fragile,
-      delivery_address: deliveryAddress,
-      delivery_landmark: deliveryLandmark || null,
-      delivery_state: p2.deliveryState,
-      delivery_zone: p2.deliveryState,
-      // legacy column, kept filled
-      delivery_fee: q.deliveryFee,
-      courier_cost: courierCost,
-      dispute_fee: dFee,
-      delivery_payer: p2.deliveryPayer,
-      fee_payer: p2.feePayer,
-      platform_fee: q.platformFee,
-      processing_fee: q.processingFee,
-      buyer_total: q.buyerTotal,
-      seller_payout: q.sellerPayout,
-      delivery_days: deliveryDays,
-      inspection_hours: inspectionHours,
-      photo_count: photoCount,
-      promo_code: promo || (free ? FREE_DEAL_CODE : null),
-      fee_waived: platformFee(p2.itemPrice, ctx.config.fee) - q.platformFee,
-      condition_confirmed_at: iso(now),
-      condition_pledge: fillConsent("seller", q.deliveryFee, dFee),
-      status: "open",
-      expires_at: iso(addHours(now, expiresHours)),
-      created_at: iso(now)
-    }),
-    updateStmt(ctx.env, "sellers", seller.id, { pickup_address: pickupAddress, pickup_state: p2.pickupState }),
-    ...free ? [stmt(ctx.env, "UPDATE free_deals SET used_on_deal_id = (SELECT id FROM deals WHERE token = ?) WHERE id = ?", token, free.id)] : []
-  );
-  const newDealId = "(SELECT id FROM deals WHERE token = ?)";
-  photos.forEach((ph, i) => statements.push(stmt(
-    ctx.env,
-    `INSERT INTO deal_photos (deal_id, position, mime, data, sha256, bytes, phash, created_at) VALUES (${newDealId}, ?, ?, ?, ?, ?, ?, ?)`,
-    token,
-    i + 1,
-    ph.mime,
-    ph.data,
-    ph.sha256,
-    ph.bytes,
-    ph.phash,
-    iso(now)
-  )));
-  if (copyPhotosFrom) {
-    statements.push(stmt(
-      ctx.env,
-      `INSERT INTO deal_photos (deal_id, position, mime, data, sha256, bytes, phash, created_at)
-       SELECT ${newDealId}, position, mime, data, sha256, bytes, phash, ? FROM deal_photos WHERE deal_id = ?`,
-      token,
-      iso(now),
-      copyPhotosFrom.id
-    ));
-  }
-  if (sourcePhotos) {
-    statements.push(stmt(
-      ctx.env,
-      `INSERT INTO deal_photos (deal_id, position, mime, data, sha256, bytes, phash, created_at)
-       SELECT ${newDealId}, position, mime, data, sha256, bytes, phash, ? FROM ${sourcePhotos.from} WHERE ${sourcePhotos.where} = ?`,
-      token,
-      iso(now),
-      sourcePhotos.id
-    ));
-  }
-  if (source?.templateId) {
-    statements.push(stmt(ctx.env, "UPDATE deal_templates SET used_count = used_count + 1, last_used_at = ? WHERE id = ?", iso(now), source.templateId));
-  }
-  await ctx.env.DB.batch(statements);
-  return first(ctx.env, "SELECT * FROM deals WHERE token = ?", token);
-}
-__name(createDeal, "createDeal");
-async function refreshDeal(ctx, deal) {
-  if (deal && deal.status === "open" && new Date(deal.expires_at) <= ctx.now()) {
-    await stmt(ctx.env, "UPDATE deals SET status = 'expired' WHERE id = ? AND status = 'open'", deal.id).run();
-    return { ...deal, status: "expired" };
-  }
-  return deal;
-}
-__name(refreshDeal, "refreshDeal");
-async function cancelDeal(ctx, seller, dealId) {
-  const res = await stmt(ctx.env, "UPDATE deals SET status = 'cancelled' WHERE id = ? AND seller_id = ? AND status = 'open'", dealId, seller.id).run();
-  if (res.meta.changes !== 1) throw new UserError("Only an unpaid, open link can be cancelled.");
-}
-__name(cancelDeal, "cancelDeal");
-function priceBreakdown(deal) {
-  return splitCharges({
-    itemPrice: deal.item_price,
-    deliveryFee: deal.delivery_fee,
-    deliveryPayer: deal.delivery_payer,
-    feePayer: deal.fee_payer,
-    platformFee: deal.platform_fee,
-    processingFee: deal.processing_fee
-  });
-}
-__name(priceBreakdown, "priceBreakdown");
-var photoRows = /* @__PURE__ */ __name((ctx, deal) => all(ctx.env, "SELECT position, sha256 FROM deal_photos WHERE deal_id = ? ORDER BY position", deal.id), "photoRows");
-var dealPhotos = /* @__PURE__ */ __name(async (ctx, deal) => photoUrls(ctx, deal, await photoRows(ctx, deal)), "dealPhotos");
-var dealPhotoHashes = /* @__PURE__ */ __name(async (ctx, deal) => (await photoRows(ctx, deal)).map((p2) => p2.sha256), "dealPhotoHashes");
-async function sellerHistoryFor(ctx, seller) {
-  const n = /* @__PURE__ */ __name((sql) => first(ctx.env, sql, seller.id).then((r) => r.n), "n");
-  return {
-    joined_at: seller.created_at,
-    links_created: await n("SELECT COUNT(*) n FROM deals WHERE seller_id = ?"),
-    paid_orders: await n("SELECT COUNT(*) n FROM orders WHERE seller_id = ? AND paid_at IS NOT NULL AND status != 'duplicate_refunded'"),
-    completed: await n("SELECT COUNT(*) n FROM orders WHERE seller_id = ? AND status = 'completed'"),
-    disputes: await n("SELECT COUNT(*) n FROM disputes d JOIN orders o ON o.id = d.order_id WHERE o.seller_id = ?"),
-    decided_against: await n("SELECT COUNT(*) n FROM disputes d JOIN orders o ON o.id = d.order_id WHERE o.seller_id = ? AND d.fault = 'seller'"),
-    // A TrustGap Ambassador: brought in enough sellers who completed protected deals.
-    ambassador: ctx.config.referrals.on && await n("SELECT COUNT(*) n FROM referrals WHERE referrer_id = ? AND status = 'rewarded'") >= ctx.config.referrals.ambassadorAt,
-    // Their invite code, so buyers who also sell can join with it (first deals free).
-    invite_code: ctx.config.referrals.on ? await refCode(ctx, seller) : null
-  };
-}
-__name(sellerHistoryFor, "sellerHistoryFor");
-async function publicDealView(ctx, deal) {
-  const seller = await getSeller(ctx, deal.seller_id);
-  const q = priceBreakdown(deal);
-  return {
-    token: deal.token,
-    // A suspended seller's open links show as paused (no payments) rather than open.
-    status: deal.status === "open" && seller.suspended_at ? "paused" : deal.status,
-    seller: { business_name: seller.business_name, identity_verified: Boolean(seller.identity_verified_at), history: await sellerHistoryFor(ctx, seller) },
-    item_title: deal.item_title,
-    item_description: deal.item_description,
-    item_condition: deal.item_condition,
-    quantity: deal.quantity,
-    photos: await dealPhotos(ctx, deal),
-    ships_from: deal.pickup_state,
-    delivery: { address: deal.delivery_address, landmark: deal.delivery_landmark, state: deal.delivery_state },
-    delivery_payer: deal.delivery_payer,
-    delivery_days: deal.delivery_days,
-    inspection_hours: deal.inspection_hours,
-    dispute_fee: deal.dispute_fee,
-    eta: deliveryEstimate(ctx.config, ctx.now(), deal),
-    expires_at: deal.expires_at,
-    fee_payer: deal.fee_payer,
-    promo_applied: Boolean(deal.promo_code),
-    promo_kind: deal.promo_code === FREE_DEAL_CODE ? "free_deal" : deal.promo_code ? "early_access" : null,
-    price: {
-      item: q.itemPrice,
-      delivery: q.buyerDelivery,
-      delivery_full: q.deliveryFee,
-      platform_fee: q.buyerPlatformShare,
-      platform_fee_full: q.platformFee,
-      processing_fee: q.buyerProcessingShare,
-      total: q.buyerTotal
-    }
-  };
-}
-__name(publicDealView, "publicDealView");
 
 // src/core/orders.js
 init_db();
@@ -6479,93 +7618,6 @@ async function sweepTransferAccounts(ctx, confirm) {
 }
 __name(sweepTransferAccounts, "sweepTransferAccounts");
 
-// src/core/buyers.js
-init_db();
-init_common();
-var BUYER_ID_TYPES = { nin: "NIN", bvn: "BVN" };
-var TRIES_PER_DAY = 3;
-async function verifiedBuyer(ctx, { name, phone, email, input }) {
-  if (!ctx.config.buyerVerification) return null;
-  const known = await first(ctx.env, "SELECT * FROM escrow_buyers WHERE phone = ?", phone);
-  const idNumber = str(input.buyer_id_number).replace(/\s/g, "");
-  if (known && !idNumber) {
-    if (!sandboxName(ctx, known.verified_name) && !namesMatch(name, known.verified_name)) {
-      throw new UserError(`This phone number was verified under a different name. Enter your name as on your ${BUYER_ID_TYPES[known.id_type] || "NIN or BVN"}, or use your own phone number.`);
-    }
-    return known.party_id;
-  }
-  const idType = str(input.buyer_id_type).toLowerCase();
-  if (!BUYER_ID_TYPES[idType]) throw new UserError("Choose NIN or BVN to verify your identity. This is needed once, before your first payment.");
-  if (!/^\d{11}$/.test(idNumber)) throw new UserError(`Your ${BUYER_ID_TYPES[idType]} is 11 digits.`);
-  const dob = str(input.buyer_dob);
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(dob)) throw new UserError("Enter your date of birth, as on your " + BUYER_ID_TYPES[idType] + ".");
-  if (!(input.buyer_id_consent === true || input.buyer_id_consent === "yes")) {
-    throw new UserError(`Tick the box to agree to TrustGap\u2019s payment partner checking your ${BUYER_ID_TYPES[idType]}.`);
-  }
-  if (!await hit(ctx, `buyer-id:${phone}:${iso(ctx.now()).slice(0, 10)}`, TRIES_PER_DAY, 86400)) {
-    throw new UserError("Too many identity checks for this phone number today. Please try again tomorrow, or contact TrustGap support.", 429);
-  }
-  let person;
-  await recordIdCheck(ctx);
-  try {
-    person = await ctx.identity.verify({ idType, idNumber, dob, email, phone, name });
-  } catch (err) {
-    if (err.retryable) throw new UserError(`Identity check unavailable: ${err.message}`, 503);
-    throw new UserError(`We couldn\u2019t verify that ${BUYER_ID_TYPES[idType]}: ${String(err.message).replace(/\.$/, "")}. Check the number and your date of birth.`);
-  }
-  const officialName = person.fullName || [person.firstName, person.middleName, person.lastName].filter(Boolean).join(" ");
-  if (!sandboxName(ctx, officialName) && !namesMatch(name, officialName)) {
-    throw new UserError(`This ${BUYER_ID_TYPES[idType]} is registered to a different name. Enter your full name as it is on your ${BUYER_ID_TYPES[idType]}.`);
-  }
-  if (person.dob && person.dob !== dob) throw new UserError(`The date of birth doesn\u2019t match the ${BUYER_ID_TYPES[idType]} record.`);
-  if (!person.partyId) throw new UserError("Identity check unavailable: please try again in a few minutes.", 503);
-  await run(
-    ctx.env,
-    `INSERT INTO escrow_buyers (phone, party_id, verified_name, id_type, created_at) VALUES (?, ?, ?, ?, ?)
-    ON CONFLICT(phone) DO UPDATE SET party_id = excluded.party_id, verified_name = excluded.verified_name, id_type = excluded.id_type`,
-    phone,
-    person.partyId,
-    officialName.toUpperCase(),
-    idType,
-    iso(ctx.now())
-  );
-  return person.partyId;
-}
-__name(verifiedBuyer, "verifiedBuyer");
-async function recordIdCheck(ctx) {
-  if (ctx.identity?.name !== "escrowpay" || ctx.payments?.isTest || !(ctx.config.idCheckFeeKobo > 0)) return;
-  try {
-    await run(
-      ctx.env,
-      "INSERT INTO ledger (order_id, kind, amount, counterparty, status, created_at) VALUES (NULL, ?, ?, ?, ?, ?)",
-      "id_check",
-      ctx.config.idCheckFeeKobo,
-      "escrowpay",
-      "success",
-      iso(ctx.now())
-    );
-  } catch (err) {
-    console.error("id check cost not recorded", err.message);
-  }
-}
-__name(recordIdCheck, "recordIdCheck");
-async function lockedBuyers(ctx) {
-  const rows = await all(ctx.env, "SELECT key, count, reset_at FROM rate_limits WHERE key LIKE 'buyer-id:%' AND reset_at > ? ORDER BY reset_at DESC LIMIT 100", iso(ctx.now()));
-  return rows.map((r) => ({ phone: r.key.split(":")[1], tries: r.count, locked: r.count >= TRIES_PER_DAY, until: r.reset_at }));
-}
-__name(lockedBuyers, "lockedBuyers");
-async function resetBuyerChecks(ctx, phoneInput) {
-  let phone;
-  try {
-    phone = normalisePhone(phoneInput);
-  } catch {
-    throw new UserError("Enter the buyer\u2019s phone number.");
-  }
-  const res = await run(ctx.env, "UPDATE rate_limits SET count = 0 WHERE key LIKE ?", `buyer-id:${phone}:%`);
-  return { phone, reset: res.meta.changes > 0 };
-}
-__name(resetBuyerChecks, "resetBuyerChecks");
-
 // src/core/orders.js
 var fakePaymentRealCourier = /* @__PURE__ */ __name((ctx) => ctx.payments.name === "mock" && Boolean(ctx.logistics.live), "fakePaymentRealCourier");
 var FAKE_PAYMENT_REAL_COURIER = "Payments are simulated (test mode) but Fez is live, so booking would send a real rider for an unpaid order. Use Fez sandbox for testing, or switch to real payments.";
@@ -6615,28 +7667,21 @@ __name(getCheckout, "getCheckout");
 async function placeOrder(ctx, { deal, input }) {
   if ((await getSeller(ctx, deal.seller_id)).suspended_at) throw new UserError("This link isn\u2019t available right now. Contact the seller.", 410);
   const checkout = await getCheckout(ctx, deal, input.checkout_id);
-  const buyerName = requireLength(input.buyer_name, "Full name", 3, 100);
-  if (buyerName.split(/\s+/).length < 2) throw new UserError("Enter your full name (first and last name).");
-  const buyerPhone = normalisePhone(input.buyer_phone);
-  const buyerEmail = validEmail(input.buyer_email);
+  const request = deal.request_id ? await requestForPayment(ctx, deal, input.buyer_key) : null;
+  const buyerName = request ? request.buyer_name : requireLength(input.buyer_name, "Full name", 3, 100);
+  if (!request && buyerName.split(/\s+/).length < 2) throw new UserError("Enter your full name (first and last name).");
+  const buyerPhone = request ? request.buyer_phone : normalisePhone(input.buyer_phone);
+  const buyerEmail = request ? request.buyer_email : validEmail(input.buyer_email);
   const dealSeller = await getSeller(ctx, deal.seller_id);
   if (buyerPhone === dealSeller.phone) throw new UserError("This is your own payment link. A buyer has to pay for it with their own phone number.");
-  const bankCode = str(input.refund_bank_code);
-  const accountNumber = str(input.refund_account_number);
-  if (!/^\d{10}$/.test(accountNumber)) throw new UserError("Refund account number must be 10 digits.");
-  const bank = (await ctx.payments.listBanks()).find((b) => b.code === bankCode);
-  if (!bank) throw new UserError("Choose the bank for refunds.");
-  let accountName;
-  try {
-    ({ accountName } = await ctx.payments.resolveAccount({ bankCode, accountNumber }));
-  } catch (err) {
-    throw new UserError(err.locked ? err.message : `Refund account: ${err.message}`, err.locked ? 503 : 400);
-  }
-  if (!sandboxName(ctx, accountName) && !namesMatch(buyerName, accountName)) {
-    throw new UserError(
-      `The refund account belongs to "${accountName}". Refunds can only go to an account in your own name. Use your own account, or enter your name exactly as your bank has it.`
-    );
-  }
+  const refund = request ? {
+    bankCode: request.refund_bank_code,
+    bank: { name: request.refund_bank_name },
+    accountName: request.refund_account_name,
+    accountEnc: request.refund_account_enc,
+    last4: request.refund_account_last4
+  } : await checkRefundAccount(ctx, { buyerName, bankCode: input.refund_bank_code, accountNumber: input.refund_account_number });
+  const { bankCode, bank, accountName } = refund;
   const terms = JSON.parse(checkout.terms_json);
   if (!terms.buyer_acknowledgement) {
     throw new UserError("Go back to step 1 and confirm you\u2019ve read what happens if you change your mind.", 409);
@@ -6651,12 +7696,15 @@ async function placeOrder(ctx, { deal, input }) {
     throw new UserError(`This deal now costs ${formatNaira(total)}. Please go back to step 1 and check it again.`, 409);
   }
   const promoCode = discount ? await checkPromo(ctx, money.promo_code) : deal.promo_code || null;
-  if (discount && await buyerUsedPromo(ctx, buyerPhone, promoCode)) {
-    throw new UserError("This phone number has already used the early-access code. Go back to step 1 and remove it to continue.", 409);
+  if (discount) {
+    const allowed = await buyerCodeUses(ctx, buyerPhone);
+    if (await buyerPromoUses(ctx, buyerPhone, promoCode) >= allowed) {
+      throw new UserError(`This phone number has already used the early-access code${allowed > 1 ? ` ${allowed} times (all the uses its invites earned)` : ""}. Go back to step 1 and remove it to continue.`, 409);
+    }
   }
   const fresh = await refreshDeal(ctx, await getDeal(ctx, deal.id));
   if (fresh.status !== "open") throw new UserError("This link is no longer available.", 410);
-  const buyerPartyId = await verifiedBuyer(ctx, { name: buyerName, phone: buyerPhone, email: buyerEmail, input });
+  const buyerPartyId = request?.buyer_party_id || await verifiedBuyer(ctx, { name: buyerName, phone: buyerPhone, email: buyerEmail, input });
   if (buyerPartyId && buyerPartyId === dealSeller.escrow_party_id) throw new UserError("This is your own payment link: the identity you verified is the seller\u2019s. A buyer has to pay for it.");
   const id = await insert(ctx.env, "orders", {
     ref: humanRef("TG"),
@@ -6677,11 +7725,11 @@ async function placeOrder(ctx, { deal, input }) {
     promo_discount: discount,
     buyer_ack_at: terms.buyer_acknowledgement.at,
     buyer_terms_accepted_at: terms.terms_of_service.at,
-    buyer_marketing_opt_in_at: input.marketing_opt_in === true || input.marketing_opt_in === "yes" ? iso(ctx.now()) : null,
+    buyer_marketing_opt_in_at: request ? request.marketing_opt_in_at : input.marketing_opt_in === true || input.marketing_opt_in === "yes" ? iso(ctx.now()) : null,
     refund_bank_code: bankCode,
     refund_bank_name: bank.name,
-    refund_account_enc: await encrypt(accountNumber, ctx.config.appSecret),
-    refund_account_last4: accountNumber.slice(-4),
+    refund_account_enc: refund.accountEnc || await encrypt(refund.accountNumber, ctx.config.appSecret),
+    refund_account_last4: refund.last4 || refund.accountNumber.slice(-4),
     refund_account_name: accountName,
     terms_json: checkout.terms_json,
     terms_hash: checkout.terms_hash,
@@ -6787,6 +7835,11 @@ async function markPaid(ctx, order, v, actor, { txRef = null, extra = 0, review 
     throw err;
   }
   if (!won) return getOrder(ctx, order.id);
+  try {
+    await verifyMember(ctx, order.buyer_phone);
+  } catch (err) {
+    console.error("early-access verify", err.message);
+  }
   if (extra > 0) {
     await sendPendingTransfers(ctx, order.id);
     await ctx.notify.send({
@@ -7310,18 +8363,21 @@ async function releaseToSeller(ctx, order, reason) {
     event: "payout_released",
     phone: seller.phone,
     email: seller.email,
-    sms: `TrustGap: ${formatNaira(payout)} for order ${order.ref} has been released to your ${seller.payout_bank_name} account${settles > ctx.now() ? ` and will be sent on ${fmtDate(settles)}, once the buyer's payment has settled` : ""}.${recovered ? ` (${formatNaira(recovered)} was deducted for what you owed.)` : ""} Same buyer again? Send a new link: we handle the delivery every time.`
+    sms: `TrustGap: ${formatNaira(payout)} for order ${order.ref} has been released to your ${seller.payout_bank_name} account${settles > ctx.now() ? ` and will be sent on ${fmtDate(settles)}, once the buyer's payment has settled` : ""}.${recovered ? ` (${formatNaira(recovered)} was deducted for what you owed.)` : ""} Same buyer again? Send a new link: we handle the delivery every time.${reviewAsk(ctx)}`
   });
   await ctx.notify.send({
     orderId: order.id,
     event: "order_complete",
     phone: order.buyer_phone,
+    email: order.buyer_email,
+    emailSubject: `Order ${order.ref} is complete`,
     // The repeat-deal nudge: once buyer and seller trust each other, the delivery is still a reason to come back.
-    sms: `TrustGap: order ${order.ref} is complete and the seller has been paid. Thank you! Buying from this seller again? Ask for a TrustGap link: payment protected and delivery sorted, door to door. ${ctx.config.siteUrl}`
+    sms: `TrustGap: order ${order.ref} is complete and the seller has been paid. Thank you! Buying from this seller again? Ask for a TrustGap link: payment protected and delivery sorted, door to door. ${ctx.config.siteUrl}${reviewAsk(ctx)}`
   });
   return true;
 }
 __name(releaseToSeller, "releaseToSeller");
+var reviewAsk = /* @__PURE__ */ __name((ctx) => ctx.config.googleReviews.reviewUrl ? ` Happy with TrustGap? Please leave us a Google review: ${ctx.config.googleReviews.reviewUrl}` : "", "reviewAsk");
 var TRANSFER_KINDS = "('seller_payout', 'buyer_refund')";
 async function sendPendingTransfers(ctx, orderId) {
   const rows = await all(
@@ -7456,10 +8512,15 @@ async function forwardLead(ctx, body) {
     fields[k] = text;
   }
   if (total > MAX_TOTAL) throw new UserError("This response is too long.");
+  const joining = body.form === "early_access" || fields.early_access === "yes";
+  const invite = joining ? await joinEarlyAccess(ctx, fields) : null;
+  if (invite) Object.assign(fields, { invite_code: invite.code, invited_by: String(fields.ref || "").toUpperCase() });
+  delete fields.ref;
+  const reply = invite ? { ok: true, invite } : { ok: true };
   const id = String(fields.submission_id || "").slice(0, 80);
-  if (id && !await hit(ctx, `lead:${id}`, 1, 86400)) return { ok: true, duplicate: true };
+  if (id && !await hit(ctx, `lead:${id}`, 1, 86400)) return { ...reply, duplicate: true };
   for (const contact of [fields.phone, fields.email].filter(Boolean)) {
-    if (!await hit(ctx, `lead-contact:${contact.toLowerCase()}`, 3, 86400)) return { ok: true };
+    if (!await hit(ctx, `lead-contact:${contact.toLowerCase()}`, 3, 86400)) return reply;
   }
   const url = String(ctx.env.LEADS_WEBHOOK_URL || "").trim();
   if (!url) throw new UserError("Sorry, this form isn\u2019t connected yet, so your answers couldn\u2019t be saved. Please try again later.", 503);
@@ -7471,7 +8532,7 @@ async function forwardLead(ctx, body) {
     res = null;
   }
   if (!res?.ok) throw new UserError("We couldn\u2019t save your answers just now. Please try again in a minute.", 502);
-  return { ok: true };
+  return reply;
 }
 __name(forwardLead, "forwardLead");
 
@@ -7574,9 +8635,9 @@ async function handle(ctx, type, event) {
   const out = type.match(MONEY_OUT);
   if (out) {
     const objectId = String(event.object_id || pick(object, "id") || "");
-    const key = String(pick(object, "idempotency_key", "reference", "external_reference") || "");
+    const key2 = String(pick(object, "idempotency_key", "reference", "external_reference") || "");
     if (objectId) await settleTransfer(ctx, { providerRef: `${out[1]}:${objectId}` });
-    if (key.startsWith("TGT-")) await settleTransfer(ctx, { reference: key });
+    if (key2.startsWith("TGT-")) await settleTransfer(ctx, { reference: key2 });
     if (out[2] !== "reversed") return;
   }
   if (NEEDS_A_PERSON.has(type) || /\.reversed$/.test(type)) {
@@ -7639,8 +8700,8 @@ function isEmptyObj(obj) {
   return true;
 }
 __name(isEmptyObj, "isEmptyObj");
-function hasOwn(obj, key) {
-  return Object.prototype.hasOwnProperty.call(obj, key);
+function hasOwn(obj, key2) {
+  return Object.prototype.hasOwnProperty.call(obj, key2);
 }
 __name(hasOwn, "hasOwn");
 function isObj(obj) {
@@ -7775,13 +8836,13 @@ function getBrowserInfo() {
     { key: "firefox", pattern: /Firefox(?:\W+(\d+)\.(\d+)(?:\.(\d+))?)?/ },
     { key: "safari", pattern: /(?:Version\W+(\d+)\.(\d+)(?:\.(\d+))?)?(?:\W+Mobile\S*)?\W+Safari/ }
   ];
-  for (const { key, pattern } of browserPatterns) {
+  for (const { key: key2, pattern } of browserPatterns) {
     const match = pattern.exec("Cloudflare-Workers");
     if (match) {
       const major2 = match[1] || 0;
       const minor2 = match[2] || 0;
       const patch = match[3] || 0;
-      return { browser: key, version: `${major2}.${minor2}.${patch}` };
+      return { browser: key2, version: `${major2}.${minor2}.${patch}` };
     }
   }
   return null;
@@ -8175,27 +9236,27 @@ var BaggageImpl = class BaggageImpl2 {
   constructor(entries) {
     this._entries = entries ? new Map(entries) : /* @__PURE__ */ new Map();
   }
-  getEntry(key) {
-    const entry = this._entries.get(key);
+  getEntry(key2) {
+    const entry = this._entries.get(key2);
     if (!entry) return;
     return Object.assign({}, entry);
   }
   getAllEntries() {
     return Array.from(this._entries.entries());
   }
-  setEntry(key, entry) {
+  setEntry(key2, entry) {
     const newBaggage = new BaggageImpl2(this._entries);
-    newBaggage._entries.set(key, entry);
+    newBaggage._entries.set(key2, entry);
     return newBaggage;
   }
-  removeEntry(key) {
+  removeEntry(key2) {
     const newBaggage = new BaggageImpl2(this._entries);
-    newBaggage._entries.delete(key);
+    newBaggage._entries.delete(key2);
     return newBaggage;
   }
   removeEntries(...keys) {
     const newBaggage = new BaggageImpl2(this._entries);
-    for (const key of keys) newBaggage._entries.delete(key);
+    for (const key2 of keys) newBaggage._entries.delete(key2);
     return newBaggage;
   }
   clear() {
@@ -8227,15 +9288,15 @@ var ROOT_CONTEXT = new class BaseContext {
   constructor(parentContext) {
     const self2 = this;
     self2._currentContext = parentContext ? new Map(parentContext) : /* @__PURE__ */ new Map();
-    self2.getValue = (key) => self2._currentContext.get(key);
-    self2.setValue = (key, value) => {
+    self2.getValue = (key2) => self2._currentContext.get(key2);
+    self2.setValue = (key2, value) => {
       const context2 = new BaseContext(self2._currentContext);
-      context2._currentContext.set(key, value);
+      context2._currentContext.set(key2, value);
       return context2;
     };
-    self2.deleteValue = (key) => {
+    self2.deleteValue = (key2) => {
       const context2 = new BaseContext(self2._currentContext);
-      context2._currentContext.delete(key);
+      context2._currentContext.delete(key2);
       return context2;
     };
   }
@@ -8243,18 +9304,18 @@ var ROOT_CONTEXT = new class BaseContext {
 
 // node_modules/@opentelemetry/api/dist/propagation/TextMapPropagator.mjs
 var defaultTextMapGetter = {
-  get(carrier, key) {
+  get(carrier, key2) {
     if (carrier == null) return;
-    return carrier[key];
+    return carrier[key2];
   },
   keys(carrier) {
     if (carrier == null) return [];
     return Object.keys(carrier);
   }
 };
-var defaultTextMapSetter = { set(carrier, key, value) {
+var defaultTextMapSetter = { set(carrier, key2, value) {
   if (carrier == null) return;
-  carrier[key] = value;
+  carrier[key2] = value;
 } };
 
 // node_modules/@opentelemetry/api/dist/trace/invalid-span-constants.mjs
@@ -9736,8 +10797,8 @@ function definedQuery(query, defined, contentParams) {
 __name(definedQuery, "definedQuery");
 function injectTraceHeaders(span, headers) {
   const values = buildHeaders([headers]).values;
-  for (const [key, value] of Object.entries(injectContext(span))) {
-    values.set(key, value);
+  for (const [key2, value] of Object.entries(injectContext(span))) {
+    values.set(key2, value);
   }
   return values;
 }
@@ -9915,7 +10976,7 @@ var formatters = {
 var RFC1738 = "RFC1738";
 
 // node_modules/@anthropic-ai/sdk/internal/qs/utils.mjs
-var has = /* @__PURE__ */ __name((obj, key) => (has = Object.hasOwn ?? Function.prototype.call.bind(Object.prototype.hasOwnProperty), has(obj, key)), "has");
+var has = /* @__PURE__ */ __name((obj, key2) => (has = Object.hasOwn ?? Function.prototype.call.bind(Object.prototype.hasOwnProperty), has(obj, key2)), "has");
 var hex_table = /* @__PURE__ */ (() => {
   const array = [];
   for (let i = 0; i < 256; ++i) {
@@ -10001,8 +11062,8 @@ var array_prefix_generators = {
     return String(prefix) + "[]";
   },
   comma: "comma",
-  indices(prefix, key) {
-    return String(prefix) + "[" + key + "]";
+  indices(prefix, key2) {
+    return String(prefix) + "[" + key2 + "]";
   },
   repeat(prefix) {
     return String(prefix);
@@ -10111,15 +11172,15 @@ function inner_stringify(object, prefix, generateArrayPrefix, commaRoundTrip, al
     return adjusted_prefix + "[]";
   }
   for (let j = 0; j < obj_keys.length; ++j) {
-    const key = obj_keys[j];
+    const key2 = obj_keys[j];
     const value = (
       // @ts-ignore
-      typeof key === "object" && typeof key.value !== "undefined" ? key.value : obj[key]
+      typeof key2 === "object" && typeof key2.value !== "undefined" ? key2.value : obj[key2]
     );
     if (skipNulls && value === null) {
       continue;
     }
-    const encoded_key = allowDots && encodeDotInKeys ? key.replace(/\./g, "%2E") : key;
+    const encoded_key = allowDots && encodeDotInKeys ? key2.replace(/\./g, "%2E") : key2;
     const key_prefix = isArray(obj) ? typeof generateArrayPrefix === "function" ? generateArrayPrefix(adjusted_prefix, encoded_key) : adjusted_prefix : adjusted_prefix + (allowDots ? "." + encoded_key : "[" + encoded_key + "]");
     sideChannel.set(object, step);
     const valueSideChannel = /* @__PURE__ */ new WeakMap();
@@ -10238,13 +11299,13 @@ function stringify(object, opts = {}) {
   }
   const sideChannel = /* @__PURE__ */ new WeakMap();
   for (let i = 0; i < obj_keys.length; ++i) {
-    const key = obj_keys[i];
-    if (options.skipNulls && obj[key] === null) {
+    const key2 = obj_keys[i];
+    if (options.skipNulls && obj[key2] === null) {
       continue;
     }
     push_to_array(keys, inner_stringify(
-      obj[key],
-      key,
+      obj[key2],
+      key2,
       // @ts-expect-error
       generateArrayPrefix,
       commaRoundTrip,
@@ -10409,38 +11470,38 @@ var createForm = /* @__PURE__ */ __name(async (body, fetch2, stripFilenames = tr
     throw new TypeError("The provided fetch function does not support file uploads with the current global FormData class.");
   }
   const form = new FormData();
-  await Promise.all(Object.entries(body || {}).map(([key, value]) => addFormValue(form, key, value, stripFilenames)));
+  await Promise.all(Object.entries(body || {}).map(([key2, value]) => addFormValue(form, key2, value, stripFilenames)));
   return form;
 }, "createForm");
-var addFormValue = /* @__PURE__ */ __name(async (form, key, value, stripFilenames) => {
+var addFormValue = /* @__PURE__ */ __name(async (form, key2, value, stripFilenames) => {
   if (value === void 0)
     return;
   if (value == null) {
-    throw new TypeError(`Received null for "${key}"; to pass null in FormData, you must use the string 'null'`);
+    throw new TypeError(`Received null for "${key2}"; to pass null in FormData, you must use the string 'null'`);
   }
   if (typeof value === "string" || typeof value === "number" || typeof value === "boolean") {
-    form.append(key, String(value));
+    form.append(key2, String(value));
   } else if (value instanceof Response) {
     let options = {};
     const contentType = value.headers.get("Content-Type");
     if (contentType) {
       options = { type: contentType };
     }
-    form.append(key, makeFile([await value.blob()], getName(value, stripFilenames), options));
+    form.append(key2, makeFile([await value.blob()], getName(value, stripFilenames), options));
   } else if (isAsyncIterable(value)) {
-    form.append(key, makeFile([await new Response(ReadableStreamFrom(value)).blob()], getName(value, stripFilenames)));
+    form.append(key2, makeFile([await new Response(ReadableStreamFrom(value)).blob()], getName(value, stripFilenames)));
   } else if (value instanceof Blob) {
     const isFile = typeof File !== "undefined" && value instanceof File;
     const name = isFile ? value.name : getName(value, stripFilenames);
-    form.append(key, makeFile([value], name, { type: value.type }));
+    form.append(key2, makeFile([value], name, { type: value.type }));
   } else if (Array.isArray(value)) {
-    await Promise.all(value.map((entry) => addFormValue(form, key + "[]", entry, stripFilenames)));
+    await Promise.all(value.map((entry) => addFormValue(form, key2 + "[]", entry, stripFilenames)));
   } else if (typeof value.then === "function") {
-    throw new TypeError(`Received a Promise for "${key}"; await it first, e.g. \`await toFile(...)\``);
+    throw new TypeError(`Received a Promise for "${key2}"; await it first, e.g. \`await toFile(...)\``);
   } else if (value instanceof ArrayBuffer || ArrayBuffer.isView(value)) {
-    throw new TypeError(`Received ${value.constructor.name} for "${key}"; to upload raw bytes, wrap them with \`await toFile(bytes, 'filename')\``);
+    throw new TypeError(`Received ${value.constructor.name} for "${key2}"; to upload raw bytes, wrap them with \`await toFile(bytes, 'filename')\``);
   } else if (typeof value === "object") {
-    await Promise.all(Object.entries(value).map(([name, prop]) => addFormValue(form, `${key}[${name}]`, prop, stripFilenames)));
+    await Promise.all(Object.entries(value).map(([name, prop]) => addFormValue(form, `${key2}[${name}]`, prop, stripFilenames)));
   } else {
     throw new TypeError(`Invalid value given to form, expected a string, number, boolean, object, Array, File or Blob but got ${value} instead`);
   }
@@ -10613,15 +11674,15 @@ function setContentAttributes(span, attributes, limit2) {
   const blocks = toolResult?.map((block) => JSON.stringify(block));
   const length = [...stopSequences ?? [], ...blocks ?? []].reduce((sum, text) => sum + text.length + 1, 2) + serialize(others, values) + serialize(messages, values);
   const sizeOf = 3 * length <= limit2 ? (text) => 3 * text.length : utf8Length;
-  const sizeOfMessages = /* @__PURE__ */ __name(() => Object.keys(messages).reduce((sum, key) => sum + sizeOf(values[key] ?? ""), 0), "sizeOfMessages");
+  const sizeOfMessages = /* @__PURE__ */ __name(() => Object.keys(messages).reduce((sum, key2) => sum + sizeOf(values[key2] ?? ""), 0), "sizeOfMessages");
   const stopSequencesSize = stopSequences?.reduce((sum, each) => sum + sizeOf(each), 0) ?? 0;
   const keepsStopSequences = stopSequences !== void 0 && stopSequencesSize <= limit2;
   let size = keepsStopSequences ? stopSequencesSize : 0;
   let truncated = stopSequences !== void 0 && !keepsStopSequences;
-  for (const key of Object.keys(others)) {
-    const jsonSize = sizeOf(values[key] ?? "");
+  for (const key2 of Object.keys(others)) {
+    const jsonSize = sizeOf(values[key2] ?? "");
     if (jsonSize > limit2) {
-      delete values[key];
+      delete values[key2];
       truncated = true;
     } else {
       size += jsonSize;
@@ -10647,18 +11708,18 @@ function setContentAttributes(span, attributes, limit2) {
   if (keepsStopSequences) {
     span.setAttribute(ATTR_GEN_AI_REQUEST_STOP_SEQUENCES, stopSequences);
   }
-  for (const [key, value] of Object.entries(values)) {
-    span.setAttribute(key, value);
+  for (const [key2, value] of Object.entries(values)) {
+    span.setAttribute(key2, value);
   }
   return size;
 }
 __name(setContentAttributes, "setContentAttributes");
 function serialize(attributes, values) {
   let length = 0;
-  for (const [key, value] of Object.entries(attributes)) {
+  for (const [key2, value] of Object.entries(attributes)) {
     if (value !== void 0) {
-      values[key] = JSON.stringify(value);
-      length += values[key].length;
+      values[key2] = JSON.stringify(value);
+      length += values[key2].length;
     }
   }
   return length;
@@ -14755,10 +15816,10 @@ var Lease = /* @__PURE__ */ (() => {
 })();
 function serverLeaseState(e) {
   let node = e instanceof APIError ? e.error : void 0;
-  for (const key of ["error", "details", "current_state"]) {
+  for (const key2 of ["error", "details", "current_state"]) {
     if (!isObj(node))
       return {};
-    node = node[key];
+    node = node[key2];
   }
   return isObj(node) ? node : {};
 }
@@ -16614,9 +17675,9 @@ var partialParse = /* @__PURE__ */ __name((input) => {
 var JSON_BUF_PROPERTY = "__json_buf";
 function withLazyInput(prev, jsonBuf) {
   const next = {};
-  for (const key of Object.keys(prev)) {
-    if (key !== "input")
-      next[key] = prev[key];
+  for (const key2 of Object.keys(prev)) {
+    if (key2 !== "input")
+      next[key2] = prev[key2];
   }
   Object.defineProperty(next, JSON_BUF_PROPERTY, { value: jsonBuf, enumerable: false, writable: true });
   let input;
@@ -27479,12 +28540,12 @@ function withoutCacheControl(value) {
   if (!isObj(value))
     return value;
   const { cache_control, ...copy } = value;
-  for (const key of ["content", "source", "tool", "definition", "tool_references"]) {
-    const nested = copy[key];
+  for (const key2 of ["content", "source", "tool", "definition", "tool_references"]) {
+    const nested = copy[key2];
     if (Array.isArray(nested))
-      copy[key] = nested.map(withoutCacheControl);
+      copy[key2] = nested.map(withoutCacheControl);
     else if (isObj(nested))
-      copy[key] = withoutCacheControl(nested);
+      copy[key2] = withoutCacheControl(nested);
   }
   return copy;
 }
@@ -27496,7 +28557,7 @@ __name(startsWith, "startsWith");
 function sameMessage(a, b) {
   const [left, right] = [toMessageParam(a), toMessageParam(b)];
   const keys = Object.keys({ ...left, ...right });
-  return keys.every((key) => left[key] === right[key] || JSON.stringify(left[key]) === JSON.stringify(right[key]));
+  return keys.every((key2) => left[key2] === right[key2] || JSON.stringify(left[key2]) === JSON.stringify(right[key2]));
 }
 __name(sameMessage, "sameMessage");
 function toMessageParam(message) {
@@ -28207,7 +29268,7 @@ function toolDefinition(tool) {
   const apiKeys = BETA_CLIENT_TOOL_UNION_KEYS;
   const fields = "toJSON" in tool && typeof tool.toJSON === "function" ? tool.toJSON() : tool;
   return {
-    ...Object.fromEntries(Object.entries(fields).filter(([key]) => apiKeys.includes(key))),
+    ...Object.fromEntries(Object.entries(fields).filter(([key2]) => apiKeys.includes(key2))),
     ...wasCreatedByStainlessHelper(tool) && { [SDK_HELPER_SYMBOL]: tool[SDK_HELPER_SYMBOL] }
   };
 }
@@ -35998,12 +37059,14 @@ FACTS ABOUT TRUSTGAP
   Delivery: the courier price for the route and weight, plus TrustGap's handling charge.
   Dispute fee: 4% of the item price, \u20A61,000 to \u20A615,000, paid only by whoever is at fault when TrustGap decides a dispute.
   Changing your mind, or refusing an item that matches the description: the buyer's refund is reduced by twice the delivery fee (both trips), plus the dispute fee if TrustGap has to decide it. The buyer accepts this before paying.
-- Early-access code EARLYGAP takes 50% off the TrustGap fee (delivery still applies) on one deal, until 31 January 2027.
+- Early-access code EARLYGAP takes 50% off the TrustGap fee (delivery still applies) on one deal, until 28 February 2027.
 - Seller invites: a seller who joins with another seller's invite link gets 50% off the TrustGap fee on their first 2 deals; the inviter earns one more such deal when that seller completes their first protected deal. These can't be combined with EARLYGAP.
 - Every refund, whoever is at fault, is sent minus the bank transfer fee: \u20A640, or \u20A670 when the refund is above \u20A650,000.
 - When something goes wrong: wrong, fake, damaged or not as described: report it within the inspection window; the item goes back to the seller, then the refund is sent. Refused at the door: the same rider takes it back. Seller misses the ship-by time, or delivery isn't confirmed within 7 days of dispatch: the team reviews it. The money stays held until a decision. Both sides give their account and photos; the decision is explained in writing. Refunds are sent as soon as the decision is made (and the returned item is back with the seller), usually arriving the same day; banks can take 1 to 3 working days.
 - A seller who loses a dispute may owe a charge; it is taken from their next payout or paid from their dashboard, and they can't create links until it's paid.
-- TrustGap is in early access before launch on Monday 7 December 2026. People can join the early-access list at trustgap.co/early-access.html.
+- TrustGap is in early access before launch on Monday 11 January 2027. People can join the early-access list at trustgap.co/early-access.html.
+- Real TrustGap links always start with https://trustgap.co/ with nothing between "trustgap.co" and the first "/". Lookalikes such as trustgap.co.pay-ng.com, trustgap-pay.com or trustgap.co@site.ng are scams. Anyone can paste a link into trustgap.co/link-check.html to see where it really goes; it never opens the link.
+- The TrustGap seller badge has three levels: Verified seller (identity or CAC record verified), Trusted seller (5 completed orders) and Top seller (25 completed orders), both with no more than 1 dispute decided against the seller per 20 orders. It is earned, never bought. It only counts when trustgap.co itself shows it, on the seller's payment link next to their record; a badge in a picture, flyer or chat proves nothing.
 - Support: support@trustgap.co, WhatsApp 0703 705 8330, Monday to Saturday, 8am to 8pm (WAT). General questions and partnerships: hello@trustgap.co.
 
 SCAM RED FLAGS (use these when checking a chat, a listing or a deal)
@@ -36013,6 +37076,24 @@ HOW TO ANSWER
 - Keep answers short: 2 to 6 sentences, or a few short lines. Plain text, no headings, no tables, no markdown symbols except "- " for a short list.
 - When someone pastes a chat or describes a deal and asks if it's safe, start your answer with exactly one line: "VERDICT: high" (clear scam signs), "VERDICT: careful" (some warning signs or not enough information), or "VERDICT: clear" (no red flags seen; never say "safe"). Then name each red flag you see and explain it in one line, with a light touch: laugh at the trick, never at the person. Then say what to do next. For a buyer, that is almost always: don't pay into a personal account; ask the seller for a TrustGap payment link.
 - You may end your answer with one or two action lines, each on its own line, from this list only: "ACTION: ask_for_link" (the buyer should ask the seller for a TrustGap link), "ACTION: create_link" (a seller wants to create a payment link), "ACTION: early_access", "ACTION: check" (the full safety check), "ACTION: game" (Spot the Scam), "ACTION: how" (how TrustGap works), "ACTION: fees", "ACTION: support" (talk to a person). The page turns these into buttons; never write URLs yourself.`;
+var BUYER_REQUEST_FACTS = `BUYER REQUESTS (the buyer starts the deal)
+- A buyer who has agreed a price with a seller can start the deal at trustgap.co/request.html, even if the seller doesn't use TrustGap yet. They enter the item, the price they agreed, the delivery address and a refund account in their own name.
+- The buyer confirms their identity (NIN or BVN with date of birth) with the payment partner before the request is made. Sellers see "Buyer identity verified", never the number.
+- The buyer gets two links by SMS: one to send to the seller, and a private one to follow or cancel the request. The seller opens their link, logs in or signs up, and fills in the item (condition, photos, pickup address, who pays which fee). The buyer's address is already on it and can't be changed.
+- The buyer gets the finished deal by SMS, checks it and pays. If the seller's price isn't what was agreed, don't pay: ask the seller to fix it. Only the buyer who made the request can pay it, and they aren't asked for their ID again.
+- A request stays open for 72 hours and can be cancelled any time before paying. After payment it is a normal TrustGap deal: delivery, PIN, inspection window, then release.
+- Buyer requests open on launch day, like the rest of TrustGap. Before the launch, tell buyers to join the early-access list at trustgap.co/early-access.html and, for now, to ask the seller for a TrustGap payment link.`;
+var RECEIPT_FACTS = `TRUSTGAP RECEIPTS (pictures sellers post on WhatsApp Status or Instagram Stories)
+- After an order is completed and the seller has been paid, the seller can make a receipt picture. It shows the seller's name, badge and photo, the item, the delivery state and the date. Never the buyer's name, phone or address.
+- Every real receipt has a code like TG-ABCDE-FGHJK and a QR code. To check one, scan the QR code or type the code on the Check a link page (trustgap.co/link-check.html, the "Receipt code" switch) or at trustgap.co/receipt.html. The page must be on trustgap.co, and the details there must match the picture.
+- If the code isn't found, or the details differ, the picture was made up or edited. A receipt shows one past order went well; it's not a reason to pay outside TrustGap. Still pay through a TrustGap link.`;
+var BUYER_RECEIPT_FACTS = `BUYER RECEIPTS
+- After a completed order, the buyer can share a receipt on their own Status saying they bought safely with TrustGap, from their tracking page. It has a code and QR code like the seller's.
+- The price and the delivery state are hidden unless the buyer chooses to show them, and only the month is shown. The buyer's name, phone and address never appear. The item photo is the seller's listing photo (if the seller allows it in Settings) or the buyer's own photo, which stays on their phone.`;
+var PROFILE_FACTS = `SELLER TRUST PROFILES
+- A verified seller can have a public page at trustgap.co/s/<name>, chosen in Settings: their approved photo, verified name, badge, record (completed orders, disputes) and recent receipts. It never shows a phone number or bank details.
+- Every profile says, in the seller's voice: "Only pay me through a trustgap.co link." A real profile is never a reason to pay into a personal account. If a trustgap.co/s/ address shows "no profile", whoever sent it may be pretending.
+- A buyer can press "Buy from <seller>" on a profile (when buyer requests are on): they enter the item and agreed price, verify their identity once, and the request goes straight to that seller, who fills in the photos and details. Only that seller can fill it in. The buyer then checks it and pays through TrustGap.`;
 function dealFacts(d) {
   const naira2 = /* @__PURE__ */ __name((k) => `\u20A6${(Number(k || 0) / 100).toLocaleString("en-NG")}`, "naira");
   const payer = { buyer: "the buyer", seller: "the seller", split: "half each" };
@@ -36090,7 +37171,15 @@ async function askAssistant(ctx, body, { dealView: dealView2 } = {}) {
   }
   const system = [{ type: "text", text: ASSISTANT_RULES }];
   const where = { public: "The person is on the TrustGap website.", seller: "The person is a TrustGap seller, on their seller pages. Help them use TrustGap. You cannot see their orders, money or account.", buyer: "The person is a buyer on their order tracking page. You cannot see their order.", deal: "The person is a buyer looking at a TrustGap payment link, deciding whether to pay." }[page];
-  system.push({ type: "text", text: `${where}${dealView2 ? `
+  system.push({ type: "text", text: `${config.buyerRequests ? `${BUYER_REQUEST_FACTS}
+
+` : ""}${config.statusReceipts ? `${RECEIPT_FACTS}
+
+` : ""}${config.buyerReceipts ? `${BUYER_RECEIPT_FACTS}
+
+` : ""}${config.trustProfiles ? `${PROFILE_FACTS}
+
+` : ""}${where}${dealView2 ? `
 
 ${dealFacts(dealView2)}` : ""}` });
   const client = new Anthropic({
@@ -36139,6 +37228,71 @@ ${dealFacts(dealView2)}` : ""}` });
 __name(askAssistant, "askAssistant");
 var recentQuestions = /* @__PURE__ */ __name((ctx) => all(ctx.env, "SELECT page, question, verdict, created_at FROM assistant_questions ORDER BY id DESC LIMIT 200"), "recentQuestions");
 var clearOldQuestions = /* @__PURE__ */ __name((ctx) => run(ctx.env, "DELETE FROM assistant_questions WHERE created_at < ?", iso(new Date(ctx.now().getTime() - 90 * 864e5))), "clearOldQuestions");
+
+// src/core/reviews.js
+var FIELDS = "rating,userRatingCount,reviews,googleMapsUri";
+var MAX_TEXT = 600;
+var httpsOnly = /* @__PURE__ */ __name((u) => typeof u === "string" && /^https:\/\//.test(u) ? u : null, "httpsOnly");
+var reviewsConfigured = /* @__PURE__ */ __name((cfg) => Boolean(cfg.apiKey && cfg.placeId), "reviewsConfigured");
+function shapeReviews(place, cfg) {
+  const reviews = (place.reviews || []).slice(0, 5).map((r) => {
+    const text = String(r.text?.text || r.originalText?.text || "").trim();
+    return {
+      author: r.authorAttribution?.displayName || "A Google user",
+      author_url: httpsOnly(r.authorAttribution?.uri),
+      photo: httpsOnly(r.authorAttribution?.photoUri),
+      rating: Number(r.rating) || 0,
+      text: text.length > MAX_TEXT ? `${text.slice(0, MAX_TEXT - 1).trimEnd()}\u2026` : text,
+      when: r.relativePublishTimeDescription || "",
+      review_url: httpsOnly(r.googleMapsUri)
+    };
+  });
+  return {
+    enabled: true,
+    rating: typeof place.rating === "number" ? place.rating : null,
+    count: Number(place.userRatingCount) || 0,
+    maps_url: httpsOnly(place.googleMapsUri),
+    review_url: cfg.reviewUrl,
+    reviews
+  };
+}
+__name(shapeReviews, "shapeReviews");
+async function fromGoogle(cfg) {
+  const res = await globalThis.fetch(`https://places.googleapis.com/v1/places/${encodeURIComponent(cfg.placeId)}?languageCode=en`, {
+    headers: { "X-Goog-Api-Key": cfg.apiKey, "X-Goog-FieldMask": FIELDS }
+  });
+  if (!res.ok) throw new Error(`Places API ${res.status}: ${(await res.text()).slice(0, 200)}`);
+  return shapeReviews(await res.json(), cfg);
+}
+__name(fromGoogle, "fromGoogle");
+async function googleReviews(ctx) {
+  const cfg = ctx.config.googleReviews;
+  if (!reviewsConfigured(cfg)) return { enabled: false, review_url: cfg.reviewUrl };
+  const cache = globalThis.caches?.default;
+  const key2 = new Request(`https://reviews.cache/${encodeURIComponent(cfg.placeId)}`);
+  if (cache && cfg.cacheMinutes > 0) {
+    const hit2 = await cache.match(key2).catch(() => null);
+    if (hit2) return hit2.json();
+  }
+  let data;
+  try {
+    data = await fromGoogle(cfg);
+  } catch (err) {
+    console.error("google reviews", err.message);
+    return { enabled: false, review_url: cfg.reviewUrl };
+  }
+  if (cache && cfg.cacheMinutes > 0) {
+    const stored = new Response(JSON.stringify(data), { headers: { "Content-Type": "application/json", "Cache-Control": `max-age=${cfg.cacheMinutes * 60}` } });
+    ctx.waitUntil(cache.put(key2, stored).catch(() => {
+    }));
+  }
+  return data;
+}
+__name(googleReviews, "googleReviews");
+
+// src/lib/brand.js
+var SHIELD_PATH = "M158 7L235 44L194 69L157 55L52 109L55 150L21 170C19.5 165 14.2 150 12 140C9.8 130 8.7 119.3 8 110C7.3 100.7 8 88.3 8 84L158 7ZM311 21L174 100L174 147L266 99C264.3 111.3 261 153.2 256 173C251 192.8 243.8 204.2 236 218C228.2 231.8 221.3 243.3 209 256C196.7 268.7 169.8 287.7 162 294L141 281C145.2 277.3 156.7 269.7 166 259C175.3 248.3 189.5 228.7 197 217C204.5 205.3 206.7 201.5 211 189C215.3 176.5 221 149.8 223 142L169 172C166.7 177 160.2 193.2 155 202C149.8 210.8 146.2 216.8 138 225C129.8 233.2 111.3 246.7 106 251L91 231L78 206L145 167L145 119L24 187C26.7 194.2 31.3 214 40 230C48.7 246 62.8 267.5 76 283C89.2 298.5 105.5 312.5 119 323C132.5 333.5 150.7 342.2 157 346C169 338.2 209 317.5 229 299C249 280.5 265.3 254.3 277 235C288.7 215.7 293.8 198 299 183C304.2 168 305.7 158.3 308 145C310.3 131.7 312.5 123.7 313 103C313.5 82.3 311.3 34.7 311 21Z";
+var shieldSvg = /* @__PURE__ */ __name((size = 40) => `<svg viewBox="0 0 322 354" width="${size}" height="${Math.round(size * 1.1)}" aria-hidden="true"><defs><linearGradient id="tg-shield" x1="0" y1="1" x2="1" y2="0"><stop offset="0" stop-color="#234b7c"/><stop offset=".5" stop-color="#29689d"/><stop offset="1" stop-color="#40b0e6"/></linearGradient></defs><path fill="url(#tg-shield)" d="${SHIELD_PATH}"/></svg>`, "shieldSvg");
 
 // src/routes/public.js
 var escapeHtml = /* @__PURE__ */ __name((s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]), "escapeHtml");
@@ -36194,10 +37348,19 @@ function publicRoutes(r) {
     assistant: ctx.config.assistant.enabled,
     // Checkout step 2 asks for a NIN or BVN with date of birth, once per phone number.
     buyer_verification: ctx.config.buyerVerification,
+    // A buyer can start a deal and send the seller a request link (BUYER_REQUESTS).
+    buyer_requests: ctx.config.buyerRequests,
+    seller_photos: ctx.config.sellerPhotos,
+    status_receipts: ctx.config.statusReceipts,
+    trust_profiles: ctx.config.trustProfiles,
+    buyer_receipts: ctx.config.buyerReceipts,
     seller_types: ["individual", "business"],
     company_types: COMPANY_TYPES,
-    transfer_minutes: ctx.config.transferMinutes
+    transfer_minutes: ctx.config.transferMinutes,
+    review_url: ctx.config.googleReviews.reviewUrl
   }));
+  r.get("/api/reviews", ({ ctx }) => googleReviews(ctx));
+  r.get("/api/early-access/:code", ({ ctx, params }) => inviteInfo(ctx, params.code));
   r.get("/api/banks", async ({ ctx }) => ({ banks: await ctx.payments.listBanks() }));
   r.post("/api/leads", ({ ctx, body }) => forwardLead(ctx, body));
   r.post("/api/assistant", async ({ ctx, body }) => {
@@ -36210,23 +37373,39 @@ function publicRoutes(r) {
     }
     return askAssistant(ctx, body, { dealView: dealView2 });
   });
+  r.post("/api/requests", ({ ctx, body }) => createRequest(ctx, body));
+  r.get("/api/requests/mine/:key", ({ ctx, params }) => buyerRequestView(ctx, params.key));
+  r.post("/api/requests/mine/:key/cancel", ({ ctx, params }) => cancelRequest(ctx, params.key));
+  r.get("/api/requests/:token", ({ ctx, params }) => publicRequestView(ctx, params.token));
   r.get("/api/deals/:token", async ({ ctx, params }) => {
     const deal = await loadDeal(ctx, params.token);
     return { deal: await publicDealView(ctx, deal), rules: RULES2(deal) };
   });
   r.get("/api/evidence/:token", async ({ ctx, params }) => {
     const id = (await verifyLink(ctx.config.appSecret, params.token, ctx.now()))?.match(/^dp(\d+)$/)?.[1];
-    const photo = id && await first(ctx.env, "SELECT mime, data FROM dispute_photos WHERE id = ?", Number(id));
-    if (!photo) throw notFound("This photo link has expired. Reload the page to see it again.");
-    return new Response(new Uint8Array(photo.data), {
+    const photo = id && await first(ctx.env, "SELECT mime, data, sha256, in_r2 FROM dispute_photos WHERE id = ?", Number(id));
+    const bytes = await photoBytes(ctx.env, photo);
+    if (!bytes) throw notFound("This photo link has expired. Reload the page to see it again.");
+    return new Response(new Uint8Array(bytes), {
       headers: { "Content-Type": photo.mime, "Cache-Control": "private, max-age=3600", "Content-Security-Policy": "default-src 'none'" }
+    });
+  });
+  r.get("/api/receipts/:code", ({ ctx, params }) => publicReceipt(ctx, params.code));
+  r.get("/api/profiles/:handle", ({ ctx, params }) => publicProfile(ctx, params.handle));
+  r.get("/api/sellers/photos/:id", async ({ ctx, params }) => {
+    const photo = await servePhoto(ctx, params.id);
+    const bytes = await photoBytes(ctx.env, photo);
+    if (!bytes) throw notFound("Photo not found.");
+    return new Response(new Uint8Array(bytes), {
+      headers: { "Content-Type": photo.mime, "Cache-Control": "public, max-age=86400", "Content-Security-Policy": "default-src 'none'" }
     });
   });
   r.get("/api/deals/:token/photos/:n", async ({ ctx, params }) => {
     const deal = await first(ctx.env, "SELECT id FROM deals WHERE token = ?", params.token);
-    const photo = deal && await first(ctx.env, "SELECT mime, data FROM deal_photos WHERE deal_id = ? AND position = ?", deal.id, Number(params.n));
-    if (!photo) throw notFound("Photo not found.");
-    return new Response(new Uint8Array(photo.data), {
+    const photo = deal && await first(ctx.env, "SELECT mime, data, sha256, in_r2 FROM deal_photos WHERE deal_id = ? AND position = ?", deal.id, Number(params.n));
+    const bytes = await photoBytes(ctx.env, photo);
+    if (!bytes) throw notFound("Photo not found.");
+    return new Response(new Uint8Array(bytes), {
       headers: { "Content-Type": photo.mime, "Cache-Control": "public, max-age=31536000, immutable", "Content-Security-Policy": "default-src 'none'" }
     });
   });
@@ -36313,7 +37492,7 @@ button.alt{background:#fff;color:#0B1B3D;box-shadow:inset 0 0 0 1.5px #0B1B3D}.t
 <meta name="robots" content="noindex"><title>${escapeHtml(title)} \xB7 TrustGap</title><style>body{font:16px system-ui,sans-serif;background:#F4F7FC;margin:0;padding:24px;color:#0B1B3D}
 .card{max-width:420px;margin:40px auto;background:#fff;border:1px solid #DCE3EF;border-radius:12px;padding:24px;text-align:center}
 button{display:block;width:100%;margin:16px 0 0;padding:14px;border:0;border-radius:10px;font:inherit;font-weight:600;cursor:pointer;background:#0B1B3D;color:#F4F7FC}
-a{color:#2350B0}</style></head><body><div class="card"><h1>${escapeHtml(title)}</h1><p>${text}</p>${button2}
+a{color:#2350B0}.mark{display:flex;align-items:center;justify-content:center;gap:8px;font-weight:700;font-size:20px}.mark span{font-weight:400}</style></head><body><div class="card"><p class="mark">${shieldSvg(30)}<b>Trust<span>Gap</span></b></p><h1>${escapeHtml(title)}</h1><p>${text}</p>${button2}
 <p><a href="${escapeHtml(site)}">TrustGap</a></p></div></body></html>`), "optOutPage");
   r.get("/u/:token", async ({ ctx, params }) => {
     if (!await readOptOut(ctx, params.token)) return optOutPage(ctx.config.siteUrl, "Link not recognised", "This link isn\u2019t valid. Copy the whole link from the message.");
@@ -36390,6 +37569,8 @@ a{color:#2350B0}</style></head><body><div class="card"><h1>${escapeHtml(title)}<
         can_confirm: o.status === "delivered",
         can_report: canReport
       },
+      // "I bought safely with TrustGap" (BUYER_RECEIPTS), once the order is completed.
+      receipt: await receiptForBuyer(ctx, o, deal),
       return: await returnView(ctx, await activeReturn(ctx, o.id)),
       announcements: await bannersFor(ctx, "buyers", { optedIn: Boolean(o.buyer_marketing_opt_in_at), person: { first_name: firstName(o.buyer_name) } }),
       case: await caseView(ctx, await openCase(ctx, o.id), { viewer: "buyer" }),
@@ -36423,6 +37604,7 @@ a{color:#2350B0}</style></head><body><div class="card"><h1>${escapeHtml(title)}<
     }
     return { status };
   });
+  r.post("/api/track/:token/receipt", async ({ ctx, params, body }) => saveBuyerReceipt(ctx, await loadOrderByBuyerToken(ctx, params.token), body));
   r.post("/api/track/:token/accept", async ({ ctx, params }) => {
     await releaseToSeller(ctx, await loadOrderByBuyerToken(ctx, params.token), "buyer_confirmed");
     return { ok: true };
@@ -36509,6 +37691,7 @@ var dealView = /* @__PURE__ */ __name((ctx, d) => ({
   inspection_hours: d.inspection_hours,
   expires_hours: Math.round((new Date(d.expires_at) - new Date(d.created_at)) / 36e5),
   template_id: d.template_id || null,
+  from_request: Boolean(d.request_id),
   expires_at: d.expires_at,
   created_at: d.created_at,
   price: priceBreakdown(d),
@@ -36533,12 +37716,20 @@ function sellerRoutes(r) {
     const outdated = ctx.payments.name === "escrowpay" && seller.payout_verified_at && !escrowPayBankCode(seller.payout_bank_code, await ctx.payments.listBanks());
     return { seller: { ...sellerView(seller, ctx.config), free_deals: await freeDealsLeft(ctx, seller.id), payout_bank_outdated: Boolean(outdated) } };
   });
+  r.get("/api/seller/requests/:token", async ({ ctx, request, params }) => ({ request: requestFormView(await requestToFill(ctx, (await requireSeller(ctx, request)).seller, params.token)) }));
   r.post("/api/seller/payout", async ({ ctx, request, body }) => ({
     seller: await setPayoutAccount(ctx, (await requireSeller(ctx, request)).seller, body)
   }));
   r.post("/api/seller/identity", async ({ ctx, request, body }) => ({
     seller: await verifyIdentity(ctx, (await requireSeller(ctx, request)).seller, body)
   }));
+  r.get("/api/seller/photo", async ({ ctx, request }) => sellerPhotoView(ctx, (await requireSeller(ctx, request)).seller));
+  r.post("/api/seller/photo", async ({ ctx, request, body }) => uploadSellerPhoto(ctx, (await requireSeller(ctx, request)).seller, body));
+  r.post("/api/seller/photo/remove", async ({ ctx, request }) => removeSellerPhoto(ctx, (await requireSeller(ctx, request)).seller));
+  r.get("/api/seller/profile", async ({ ctx, request }) => ({ profile: profileView(ctx, (await requireSeller(ctx, request)).seller) }));
+  r.post("/api/seller/profile", async ({ ctx, request, body }) => setHandle(ctx, (await requireSeller(ctx, request)).seller, body));
+  r.get("/api/seller/buyer-photos", async ({ ctx, request }) => ({ on: ctx.config.buyerReceipts, ok: Boolean((await requireSeller(ctx, request)).seller.buyer_photo_ok) }));
+  r.post("/api/seller/buyer-photos", async ({ ctx, request, body }) => setBuyerPhotoOk(ctx, (await requireSeller(ctx, request)).seller, body));
   r.get("/api/seller/dashboard", async ({ ctx, request }) => {
     const { seller } = await requireSeller(ctx, request);
     const orders = await all(
@@ -36562,7 +37753,8 @@ function sellerRoutes(r) {
       },
       orders,
       deals,
-      referral: await referralView(ctx, seller)
+      referral: await referralView(ctx, seller),
+      badge: badgeFor(ctx.config, seller, await sellerHistoryFor(ctx, seller))
     };
   });
   r.post("/api/seller/debt/pay", async ({ ctx, request }) => startDebtPayment(ctx, (await requireSeller(ctx, request)).seller));
@@ -36628,6 +37820,7 @@ function sellerRoutes(r) {
         eta: deliveryEstimate(ctx.config, ctx.now(), d, o),
         release: releaseView(o, { dispute, activeReturn: await activeReturn(ctx, o.id) })
       },
+      receipt: await receiptForSeller(ctx, o, d),
       dispute,
       // Includes the return PIN while the item is on its way back, to give the rider at hand-back.
       return: await returnView(ctx, await activeReturn(ctx, o.id), { withPin: true }),
@@ -36635,6 +37828,7 @@ function sellerRoutes(r) {
       events: await all(ctx.env, "SELECT type, actor, created_at FROM order_events WHERE order_id = ? ORDER BY id", o.id)
     };
   });
+  r.post("/api/seller/orders/:id/receipt", async ({ ctx, request, params, body }) => saveReceipt(ctx, (await requireSeller(ctx, request)).seller, params.id, body));
   const sellerReturn = /* @__PURE__ */ __name(async (ctx, request, id) => {
     const { seller } = await requireSeller(ctx, request);
     const o = await first(ctx.env, "SELECT * FROM orders WHERE id = ? AND seller_id = ?", Number(id), seller.id);
@@ -36709,6 +37903,7 @@ var TRANSACTIONS = [
 ];
 var SELLERS = [
   "DELETE FROM template_photos",
+  "DELETE FROM seller_photos",
   "DELETE FROM deal_templates",
   "DELETE FROM notifications WHERE seller_id IS NOT NULL",
   "DELETE FROM seller_actions",
@@ -36728,7 +37923,9 @@ async function clearTestData(ctx, { confirm, sellers = false } = {}) {
   if (String(confirm || "").trim() !== CLEAR_CONFIRMATION) throw new UserError(`Type ${CLEAR_CONFIRMATION} to confirm.`);
   const before = await testDataCounts(ctx);
   const sql = [...TRANSACTIONS, ...sellers ? SELLERS : []];
+  const shas = (await Promise.all(PHOTO_TABLES.map((t) => photoKeys(ctx.env, `SELECT sha256, in_r2 FROM ${t}`)))).flat();
   await ctx.env.DB.batch(sql.map((s) => ctx.env.DB.prepare(s)));
+  await dropUnusedPhotos(ctx.env, shas);
   return { cleared: before, sellers_removed: Boolean(sellers) };
 }
 __name(clearTestData, "clearTestData");
@@ -36842,14 +38039,14 @@ async function deleteStaff(ctx, id, { by = "admin", byStaffId = null } = {}) {
 __name(deleteStaff, "deleteStaff");
 async function staffLogin(ctx, input) {
   const email = str(input.email).toLowerCase();
-  const key = `team_fails:${email}`;
+  const key2 = `team_fails:${email}`;
   const windowStart = iso(new Date(ctx.now().getTime() - 15 * 6e4));
-  const fails = JSON.parse((await first(ctx.env, "SELECT value FROM meta WHERE key = ?", key))?.value || "[]").filter((t) => t > windowStart);
+  const fails = JSON.parse((await first(ctx.env, "SELECT value FROM meta WHERE key = ?", key2))?.value || "[]").filter((t) => t > windowStart);
   if (fails.length >= 8) throw new UserError("Too many attempts. Try again in 15 minutes.", 429);
   const s = await first(ctx.env, "SELECT * FROM staff WHERE lower(email) = ?", email);
   if (!s || s.disabled_at || !await checkPassword(input.password, s.password_hash)) {
     fails.push(iso(ctx.now()));
-    await run(ctx.env, "INSERT INTO meta (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value", key, JSON.stringify(fails));
+    await run(ctx.env, "INSERT INTO meta (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value", key2, JSON.stringify(fails));
     throw new UserError("Wrong email or password.", 401);
   }
   if (s.role === "cr_admin") {
@@ -37095,7 +38292,7 @@ var STAGE_HELP = {
   active: "Two or more paid orders, the latest in the last 30 days",
   dormant: "Has sold before; no paid order in the last 30 days"
 };
-var TYPES = { seller: "Seller", buyer: "Buyer", subscriber: "Subscriber" };
+var TYPES = { seller: "Seller", buyer: "Buyer", subscriber: "Subscriber", early_access: "Early access" };
 var SOLD = "o.paid_at IS NOT NULL AND o.status NOT IN ('duplicate_refunded')";
 function sellerStage(s, now) {
   if (!s.payout_verified_at || !s.identity_verified_at) return "signed_up";
@@ -37132,14 +38329,19 @@ async function allContacts(ctx) {
     FROM orders o GROUP BY o.buyer_phone`);
   const latest = buyers.length ? new Map((await all(ctx.env, `SELECT id, buyer_name, buyer_email FROM orders WHERE id IN (${buyers.map(() => "?").join(",")})`, ...buyers.map((b) => b.last_id))).map((o) => [o.id, o])) : /* @__PURE__ */ new Map();
   const subs = await all(ctx.env, "SELECT id, name, phone, email, role, source, created_at, unsubscribed_at FROM newsletter_subscribers");
+  const early = await all(ctx.env, `SELECT a.id, a.name, a.role, a.phone, a.email, a.code, a.created_at, a.access_granted_at, a.unsubscribed_at,
+      (SELECT COUNT(*) FROM early_access b WHERE b.referred_by = a.id) AS joined,
+      (SELECT COUNT(*) FROM early_access b WHERE b.referred_by = a.id AND b.verified_at IS NOT NULL) AS verified,
+      (SELECT i.name FROM early_access i WHERE i.id = a.referred_by) AS invited_by
+    FROM early_access a`);
   const tags = await all(ctx.env, "SELECT contact_key, tag FROM crm_tags ORDER BY tag");
   const activity = await all(ctx.env, "SELECT contact_key, MAX(created_at) AS at FROM crm_activity GROUP BY contact_key");
   const openFollowUps = await all(ctx.env, "SELECT contact_key, COUNT(*) AS n, MIN(due_at) AS due FROM tasks WHERE contact_key IS NOT NULL AND status != 'done' GROUP BY contact_key");
-  const byKey = /* @__PURE__ */ new Map();
+  const byKey2 = /* @__PURE__ */ new Map();
   const byEmail = /* @__PURE__ */ new Map();
-  const get = /* @__PURE__ */ __name((key) => {
-    if (!byKey.has(key)) byKey.set(key, { key, name: "", phone: null, email: null, types: [], created_at: null, last_activity_at: null, marketing_ok: false, tags: [] });
-    return byKey.get(key);
+  const get = /* @__PURE__ */ __name((key2) => {
+    if (!byKey2.has(key2)) byKey2.set(key2, { key: key2, name: "", phone: null, email: null, types: [], created_at: null, last_activity_at: null, marketing_ok: false, tags: [] });
+    return byKey2.get(key2);
   }, "get");
   const touch = /* @__PURE__ */ __name((c, at) => {
     if (at && (!c.last_activity_at || at > c.last_activity_at)) c.last_activity_at = at;
@@ -37192,7 +38394,7 @@ async function allContacts(ctx) {
     remember(c);
   }
   for (const n of subs) {
-    const c = n.phone && byKey.get(contactKey(n.phone)) || n.email && byEmail.get(n.email.toLowerCase()) || get(contactKey(n.phone, n.email));
+    const c = n.phone && byKey2.get(contactKey(n.phone)) || n.email && byEmail.get(n.email.toLowerCase()) || get(contactKey(n.phone, n.email));
     if (!c.name) c.name = n.name || "";
     c.phone ||= n.phone || null;
     c.email ||= n.email || null;
@@ -37204,23 +38406,45 @@ async function allContacts(ctx) {
     touch(c, n.created_at);
     remember(c);
   }
+  for (const m of early) {
+    const c = m.phone && byKey2.get(contactKey(m.phone)) || m.email && byEmail.get(m.email.toLowerCase()) || get(contactKey(m.phone, m.email));
+    if (!c.name) c.name = m.name || "";
+    c.phone ||= m.phone || null;
+    c.email ||= m.email || null;
+    c.types.push("early_access");
+    c.early_access = {
+      id: m.id,
+      role: m.role,
+      code: m.code,
+      joined_at: m.created_at,
+      friends_joined: m.joined,
+      friends_using: m.verified,
+      invited_by: m.invited_by || null,
+      access_granted_at: m.access_granted_at,
+      subscribed: !m.unsubscribed_at
+    };
+    if (!c.opt_out_who) c.opt_out_who = `e${m.id}`;
+    born(c, m.created_at);
+    touch(c, m.created_at);
+    remember(c);
+  }
   const aliases = /* @__PURE__ */ new Map();
-  for (const c of byKey.values()) {
+  for (const c of byKey2.values()) {
     if (c.email) aliases.set(`mail:${c.email.toLowerCase()}`, c.key);
   }
   for (const t of tags) {
-    const c = byKey.get(t.contact_key) || byKey.get(aliases.get(t.contact_key));
+    const c = byKey2.get(t.contact_key) || byKey2.get(aliases.get(t.contact_key));
     if (c && !c.tags.includes(t.tag)) c.tags.push(t.tag);
   }
   for (const a of activity) {
-    const c = byKey.get(a.contact_key) || byKey.get(aliases.get(a.contact_key));
+    const c = byKey2.get(a.contact_key) || byKey2.get(aliases.get(a.contact_key));
     if (c) touch(c, a.at);
   }
   for (const f of openFollowUps) {
-    const c = byKey.get(f.contact_key) || byKey.get(aliases.get(f.contact_key));
+    const c = byKey2.get(f.contact_key) || byKey2.get(aliases.get(f.contact_key));
     if (c) c.follow_ups = { open: f.n, next_due: f.due };
   }
-  return [...byKey.values()].filter((c) => c.key);
+  return [...byKey2.values()].filter((c) => c.key);
 }
 __name(allContacts, "allContacts");
 function filterContacts(list2, q = {}) {
@@ -37232,6 +38456,8 @@ function filterContacts(list2, q = {}) {
     if (q.tag && !c.tags.includes(q.tag)) return false;
     if (q.marketing === "yes" && !c.marketing_ok) return false;
     if (q.follow_up === "open" && !c.follow_ups) return false;
+    if (q.access === "granted" && !c.early_access?.access_granted_at) return false;
+    if (q.access === "waiting" && (!c.early_access || c.early_access.access_granted_at || c.seller)) return false;
     if (q.joined_days && (!c.created_at || Date.now() - new Date(c.created_at) > Number(q.joined_days) * DAY2)) return false;
     if (text) {
       const hay = `${c.name} ${c.email || ""} ${c.seller?.business_name || ""} ${c.tags.join(" ")}`.toLowerCase();
@@ -37262,16 +38488,16 @@ async function listContacts(ctx, q = {}) {
   };
 }
 __name(listContacts, "listContacts");
-async function findContact(ctx, key) {
-  const k = str(key);
+async function findContact(ctx, key2) {
+  const k = str(key2);
   const c = (await allContacts(ctx)).find((x) => x.key === k || x.email && `mail:${x.email.toLowerCase()}` === k);
   if (!c) throw new UserError("Contact not found.", 404);
   return c;
 }
 __name(findContact, "findContact");
 var keysOf = /* @__PURE__ */ __name((c) => [c.key, ...c.email ? [`mail:${c.email.toLowerCase()}`] : []], "keysOf");
-async function contactDetail(ctx, key) {
-  const c = await findContact(ctx, key);
+async function contactDetail(ctx, key2) {
+  const c = await findContact(ctx, key2);
   const keys = keysOf(c);
   const ph = keys.map(() => "?").join(",");
   const timeline = [];
@@ -37313,15 +38539,15 @@ async function contactDetail(ctx, key) {
   return { contact, timeline: timeline.slice(0, 150), follow_ups: followUps.map((f) => ({ ...f, overdue: Boolean(f.due_at && f.status !== "done" && new Date(f.due_at) < ctx.now()) })) };
 }
 __name(contactDetail, "contactDetail");
-var log = /* @__PURE__ */ __name((ctx, key, kind, body, author, refId = null) => insert(ctx.env, "crm_activity", { contact_key: key, kind, body, author, ref_id: refId, created_at: iso(ctx.now()) }), "log");
-async function addNote2(ctx, key, input, who) {
-  const c = await findContact(ctx, key);
+var log = /* @__PURE__ */ __name((ctx, key2, kind, body, author, refId = null) => insert(ctx.env, "crm_activity", { contact_key: key2, kind, body, author, ref_id: refId, created_at: iso(ctx.now()) }), "log");
+async function addNote2(ctx, key2, input, who) {
+  const c = await findContact(ctx, key2);
   await log(ctx, c.key, "note", requireLength(input.body, "Note", 2, 2e3), who.actor);
   return contactDetail(ctx, c.key);
 }
 __name(addNote2, "addNote");
-async function setTags(ctx, key, input) {
-  const c = await findContact(ctx, key);
+async function setTags(ctx, key2, input) {
+  const c = await findContact(ctx, key2);
   const list2 = (Array.isArray(input.tags) ? input.tags : String(input.tags || "").split(",")).map((t) => str(t).replace(/\s+/g, " ").slice(0, 30)).filter((t) => t.length >= 2);
   const tags = [...new Set(list2)].slice(0, 12);
   const keys = keysOf(c);
@@ -37332,8 +38558,8 @@ async function setTags(ctx, key, input) {
   return contactDetail(ctx, c.key);
 }
 __name(setTags, "setTags");
-async function addFollowUp(ctx, key, input, who) {
-  const c = await findContact(ctx, key);
+async function addFollowUp(ctx, key2, input, who) {
+  const c = await findContact(ctx, key2);
   const title = requireLength(input.title, "Follow-up", 3, 160);
   const details = `Contact: ${c.name || c.phone || c.email}${c.seller ? ` (${c.seller.business_name})` : ""}${c.phone ? ` \xB7 ${c.phone}` : ""}${c.email ? ` \xB7 ${c.email}` : ""}${input.details ? `
 ${str(input.details).slice(0, 2e3)}` : ""}`;
@@ -37361,8 +38587,8 @@ ${str(input.details).slice(0, 2e3)}` : ""}`;
   return contactDetail(ctx, c.key);
 }
 __name(addFollowUp, "addFollowUp");
-async function completeFollowUp(ctx, key, taskId, who) {
-  const c = await findContact(ctx, key);
+async function completeFollowUp(ctx, key2, taskId, who) {
+  const c = await findContact(ctx, key2);
   const res = await run(
     ctx.env,
     "UPDATE tasks SET status = 'done', completed_at = ?, updated_at = ? WHERE id = ? AND contact_key IN (" + keysOf(c).map(() => "?").join(",") + ") AND status != 'done'",
@@ -37376,21 +38602,21 @@ async function completeFollowUp(ctx, key, taskId, who) {
   return contactDetail(ctx, c.key);
 }
 __name(completeFollowUp, "completeFollowUp");
-function writtenEmail(ctx, { subject, body, firstName: fn, optOut: optOut2 }) {
+function writtenEmail(ctx, { subject, body, firstName: fn, optOut: optOut2, earlyAccess = false }) {
   const text = String(body).replace(/\{first_name\}/g, fn || "there");
   const html2 = emailLayout(ctx, {
     preheader: text.slice(0, 110),
     heading: String(subject).replace(/\{first_name\}/g, fn || "there"),
     body: textToHtml(text, { note: !optOut2 }),
-    footer: optOut2 ? `You\u2019re getting this because you agreed to TrustGap news and offers. <a href="${esc(optOut2)}" style="color:#4A5878">Stop these emails</a>.` : "A message from the TrustGap team."
+    footer: optOut2 ? `You\u2019re getting this because ${earlyAccess ? "you joined the TrustGap early-access list" : "you agreed to TrustGap news and offers"}. <a href="${esc(optOut2)}" style="color:#4A5878">Stop these emails</a>.` : "A message from the TrustGap team."
   });
   return { text: optOut2 ? `${text}
 
 Don\u2019t want these? Stop them here: ${optOut2}` : text, html: html2 };
 }
 __name(writtenEmail, "writtenEmail");
-async function emailContact(ctx, key, input, who) {
-  const c = await findContact(ctx, key);
+async function emailContact(ctx, key2, input, who) {
+  const c = await findContact(ctx, key2);
   if (!c.email) throw new UserError("This contact has no email address.");
   const subject = requireLength(input.subject, "Subject", 3, 120);
   const body = requireLength(input.body, "Message", 5, 5e3);
@@ -37401,19 +38627,20 @@ async function emailContact(ctx, key, input, who) {
   return { ...await contactDetail(ctx, c.key), sent: row };
 }
 __name(emailContact, "emailContact");
+var mayEmail = /* @__PURE__ */ __name((c, filter = {}) => c.marketing_ok || filter.type === "early_access" && c.early_access?.subscribed, "mayEmail");
 async function groupFor(ctx, input) {
   const list2 = filterContacts(await allContacts(ctx), input.filter || {});
-  return list2.filter((c) => c.marketing_ok && c.email);
+  return list2.filter((c) => mayEmail(c, input.filter) && c.email);
 }
 __name(groupFor, "groupFor");
 async function previewGroupEmail(ctx, input) {
   const all_ = filterContacts(await allContacts(ctx), input.filter || {});
-  const to = all_.filter((c) => c.marketing_ok && c.email);
+  const to = all_.filter((c) => mayEmail(c, input.filter) && c.email);
   return {
     matching: all_.length,
     will_receive: to.length,
-    skipped_no_consent: all_.filter((c) => !c.marketing_ok).length,
-    skipped_no_email: all_.filter((c) => c.marketing_ok && !c.email).length,
+    skipped_no_consent: all_.filter((c) => !mayEmail(c, input.filter)).length,
+    skipped_no_email: all_.filter((c) => mayEmail(c, input.filter) && !c.email).length,
     sample: to.slice(0, 5).map((c) => ({ name: c.name, email: c.email })),
     email_ready: Boolean(ctx.env.RESEND_API_KEY || ctx.env.MAKE_WEBHOOK_URL)
   };
@@ -37424,7 +38651,7 @@ async function sendGroupEmail(ctx, input, who) {
   const subject = requireLength(input.subject, "Subject", 3, 120);
   const body = requireLength(input.body, "Message", 5, 5e3);
   const to = await groupFor(ctx, input);
-  if (!to.length) throw new UserError("No one in this group has agreed to news and offers by email.");
+  if (!to.length) throw new UserError("No one in this group has an email address and agreed to these emails.");
   const now = iso(ctx.now());
   const id = await insert(ctx.env, "announcements", {
     kind: "marketing",
@@ -37441,7 +38668,7 @@ async function sendGroupEmail(ctx, input, who) {
   const rows = [];
   for (const c of to) {
     const optOut2 = c.opt_out_who ? await optOutUrl(ctx, c.opt_out_who) : null;
-    const mail = writtenEmail(ctx, { subject, body, firstName: firstName(c.name), optOut: optOut2 });
+    const mail = writtenEmail(ctx, { subject, body, firstName: firstName(c.name), optOut: optOut2, earlyAccess: !c.marketing_ok });
     rows.push(insertStmt(ctx.env, "outbox", {
       event: "crm_group_email",
       announcement_id: id,
@@ -37460,6 +38687,14 @@ async function sendGroupEmail(ctx, input, who) {
   return { id, queued: to.length };
 }
 __name(sendGroupEmail, "sendGroupEmail");
+async function grantEarlyAccess(ctx, key2, who) {
+  const c = await findContact(ctx, key2);
+  if (!c.early_access) throw new UserError("This contact isn\u2019t on the early-access list.");
+  await grantAccess(ctx, c.early_access.id, who);
+  await log(ctx, c.key, "note", `Let in before launch (soft launch)${ctx.config.softLaunch ? "" : ". Note: SOFT_LAUNCH is off, so sign-up is open to everyone anyway"}`, who.actor);
+  return contactDetail(ctx, c.key);
+}
+__name(grantEarlyAccess, "grantEarlyAccess");
 async function crmDashboard(ctx) {
   const list2 = await allContacts(ctx);
   const now = ctx.now();
@@ -37547,9 +38782,13 @@ async function runJobs(ctx) {
   const result = { expired: 0, cancelled: 0, released: 0, notShipped: 0, couriersChecked: 0, transfersSent: 0, transfersChecked: 0, resent: 0 };
   result.expired = (await run(ctx.env, "UPDATE deals SET status = 'expired' WHERE status = 'open' AND expires_at <= ?", now)).meta.changes;
   const photoCutoff = iso(new Date(ctx.now().getTime() - 30 * 24 * 36e5));
-  result.photosDeleted = (await run(ctx.env, `DELETE FROM deal_photos WHERE deal_id IN (
+  const unpaidPhotos = `deal_photos WHERE deal_id IN (
     SELECT d.id FROM deals d WHERE d.status IN ('expired', 'cancelled', 'replaced') AND d.created_at <= ?
-      AND NOT EXISTS (SELECT 1 FROM orders o WHERE o.deal_id = d.id AND o.status NOT IN ('awaiting_payment', 'cancelled')))`, photoCutoff)).meta.changes;
+      AND NOT EXISTS (SELECT 1 FROM orders o WHERE o.deal_id = d.id AND o.status NOT IN ('awaiting_payment', 'cancelled')))`;
+  const goneKeys = await photoKeys(ctx.env, `SELECT sha256, in_r2 FROM ${unpaidPhotos}`, photoCutoff);
+  result.photosDeleted = (await run(ctx.env, `DELETE FROM ${unpaidPhotos}`, photoCutoff)).meta.changes;
+  result.photosDroppedFromR2 = await dropUnusedPhotos(ctx.env, goneKeys);
+  result.photosMovedToR2 = await movePhotosToR2(ctx.env);
   const staleBefore = iso(new Date(ctx.now().getTime() - ctx.config.paymentTimeoutMinutes * 2 * 6e4));
   for (const o of await all(ctx.env, `SELECT * FROM orders o WHERE status = 'awaiting_payment' AND created_at <= ? AND payment_review IS NULL
       AND NOT EXISTS (SELECT 1 FROM transfer_accounts a WHERE a.order_id = o.id AND a.status = 'open' AND a.expires_at > ?) LIMIT 50`, staleBefore, now)) {
@@ -37687,8 +38926,8 @@ function settingsCheck(ctx) {
   const live = !config.testMode;
   if (ctx.payments.blocked) add("danger", `Payments are switched off: ${ctx.payments.blocked}`);
   if (ctx.identity.blocked) add("danger", ctx.identity.blocked);
-  const key = String(env.FLW_SECRET_KEY || "").trim();
-  if (config.testMode && ctx.payments.name === "flutterwave" && key.startsWith("FLWSECK-") && !key.startsWith("FLWSECK_TEST")) {
+  const key2 = String(env.FLW_SECRET_KEY || "").trim();
+  if (config.testMode && ctx.payments.name === "flutterwave" && key2.startsWith("FLWSECK-") && !key2.startsWith("FLWSECK_TEST")) {
     add("danger", "A live Flutterwave key is in use while TEST_MODE is true: pages say \u201Cno real money moves\u201D, but it does. Set TEST_MODE = false, or use your test key.");
   }
   if (ctx.payments.name === "mock" && ctx.logistics.live) add("warn", "Fez is live (FEZ_API_BASE has no \u201Csandbox\u201D) while payments are simulated. Delivery prices are real; courier bookings are refused so no real rider is sent for a test order.");
@@ -37882,8 +39121,8 @@ async function accessToken(env, now) {
     iat,
     exp: iat + 3600
   }));
-  const key = await crypto.subtle.importKey("pkcs8", pemToDer(env.GOOGLE_PRIVATE_KEY), { name: "RSASSA-PKCS1-v1_5", hash: "SHA-256" }, false, ["sign"]);
-  const sig = await crypto.subtle.sign("RSASSA-PKCS1-v1_5", key, new TextEncoder().encode(`${header}.${claims}`));
+  const key2 = await crypto.subtle.importKey("pkcs8", pemToDer(env.GOOGLE_PRIVATE_KEY), { name: "RSASSA-PKCS1-v1_5", hash: "SHA-256" }, false, ["sign"]);
+  const sig = await crypto.subtle.sign("RSASSA-PKCS1-v1_5", key2, new TextEncoder().encode(`${header}.${claims}`));
   const jwt = `${header}.${claims}.${b64url2(String.fromCharCode(...new Uint8Array(sig)))}`;
   const res = await fetch("https://oauth2.googleapis.com/token", {
     method: "POST",
@@ -38173,7 +39412,8 @@ function adminRoutes(r) {
       iso(ctx.now()),
       ...dateRange(url, "s.created_at").args
     )).map(async (s) => ({ ...s, history: await sellerHistory(ctx, s.id) }))),
-    top_referrers: await topReferrers(ctx)
+    top_referrers: await topReferrers(ctx),
+    top_early_inviters: await topEarlyInviters(ctx)
   }), { cr: true }));
   r.post("/api/admin/sellers/:id", admin(async ({ ctx, params, body, who }) => {
     const id = Number(params.id);
@@ -38202,6 +39442,8 @@ function adminRoutes(r) {
     await update(ctx.env, "sellers", id, fields);
     return { ok: true };
   }, { cr: true }));
+  r.get("/api/admin/seller-photos", admin(({ ctx }) => photosToReview(ctx), { cr: true }));
+  r.post("/api/admin/seller-photos/:id", admin(({ ctx, params, body, who }) => reviewSellerPhoto(ctx, params.id, { approve: body.approve === true, reason: body.reason }, who), { cr: true }));
   r.get("/api/admin/outbox", admin(async ({ ctx, url }) => {
     const range = dateRange(url, "m.created_at");
     return { messages: await all(ctx.env, `SELECT m.* FROM outbox m WHERE ${range.where} ORDER BY ${range.order} LIMIT 500`, ...range.args) };
@@ -38211,10 +39453,10 @@ function adminRoutes(r) {
     const seg = LEDGER_SEGMENTS[url.searchParams.get("segment")] ? url.searchParams.get("segment") : "all";
     const segWhere = seg === "all" ? "1 = 1" : seg === "problems" ? `l.status IN ${PROBLEM_STATUSES}` : `l.kind IN (${LEDGER_SEGMENTS[seg].kinds.map((k) => `'${k}'`).join(", ")})`;
     const counted = "l.status NOT IN ('failed', 'cancelled')";
-    const segmentTotals = await Promise.all(Object.entries(LEDGER_SEGMENTS).map(async ([key, s]) => {
-      const where = key === "problems" ? `l.status IN ${PROBLEM_STATUSES}` : `l.kind IN (${s.kinds.map((k) => `'${k}'`).join(", ")}) AND ${counted}`;
+    const segmentTotals = await Promise.all(Object.entries(LEDGER_SEGMENTS).map(async ([key2, s]) => {
+      const where = key2 === "problems" ? `l.status IN ${PROBLEM_STATUSES}` : `l.kind IN (${s.kinds.map((k) => `'${k}'`).join(", ")}) AND ${counted}`;
       const r2 = await first(ctx.env, `SELECT COALESCE(SUM(l.amount), 0) total, COUNT(*) n FROM ledger l WHERE ${where} AND ${range.where}`, ...range.args);
-      return { key, label: s.label, note: s.note, total: r2.total, count: r2.n };
+      return { key: key2, label: s.label, note: s.note, total: r2.total, count: r2.n };
     }));
     return {
       held: (await first(ctx.env, "SELECT COALESCE(SUM(amount),0) t FROM orders WHERE status IN ('paid','shipping','delivered','disputed')")).t,
@@ -38297,6 +39539,7 @@ function adminRoutes(r) {
   r.get("/api/admin/assistant", admin(async ({ ctx }) => ({ enabled: ctx.config.assistant.enabled, model: ctx.config.assistant.model, questions: await recentQuestions(ctx) }), crm));
   r.get("/api/admin/buyer-checks", admin(async ({ ctx }) => ({ buyers: await lockedBuyers(ctx) }), crm));
   r.post("/api/admin/buyer-checks/reset", admin(({ ctx, body }) => resetBuyerChecks(ctx, body.phone), crm));
+  r.post("/api/admin/crm/contact/early-access-grant", admin(({ ctx, body, who }) => grantEarlyAccess(ctx, body.key, who)));
   r.post("/api/admin/crm/group-email/preview", admin(({ ctx, body }) => previewGroupEmail(ctx, body)));
   r.post("/api/admin/crm/group-email", admin(async ({ ctx, body, who }) => {
     if (!await hit(ctx, "crm-group-email", 5, 86400)) throw new UserError("That\u2019s 5 group emails today. Try again tomorrow.", 429);
@@ -38405,7 +39648,7 @@ var MANUAL = {
 <li>Always tap <strong>Check who gets it</strong>, read the SMS preview and the cost, and <strong>send yourself a test</strong> before sending. A text can\u2019t be taken back; <strong>Stop</strong> only cancels what hasn\u2019t gone out yet.</li></ul>
 <h3>Bank transfer payments and \u201CPayment to check\u201D</h3>
 <p>Buyers can pay by bank transfer: their tracking page shows an account number for that order only, for the exact amount, valid for 30 minutes. The order moves to Paid only when our payment partner confirms the money, never because a buyer sends a screenshot or an alert. If a buyer says they paid, ask them to tap \u201CI\u2019ve sent the money\u201D on their tracking page.</p>
-<p>If a buyer sends the wrong amount, or pays an order that was already paid, the order shows <strong>\u{1F4B0} Payment to check</strong> (Admin \u2192 Orders \u2192 payments to check), and the buyer is told not to send more. The Customer Relations Admin and the admin get an SMS. On the order:</p>
+<p>If a buyer sends the wrong amount, or pays an order that was already paid, the order shows <strong>Payment to check</strong> (Admin \u2192 Orders \u2192 payments to check), and the buyer is told not to send more. The Customer Relations Admin and the admin get an SMS. On the order:</p>
 <ul><li><strong>Too much:</strong> Accept. The order is paid and the extra goes back to the buyer.</li>
 <li><strong>Too little:</strong> Refund it (minus the \u20A640/\u20A670 transfer fee). The buyer can then pay the right amount to a new account number. (A short payment can\u2019t be accepted.)</li>
 <li><strong>Paid twice:</strong> Refund the extra payment.</li></ul>
@@ -38427,7 +39670,7 @@ var MANUAL = {
 <ul>
 <li>Takes 50% off the TrustGap fee (never the delivery) on one deal.</li>
 <li>A seller can use it on one link; a buyer on one order (it halves the buyer\u2019s share of the fee only).</li>
-<li>It doesn\u2019t work if the seller pays the fee, or the link already has a reduced TrustGap fee. It ends on 31 January 2027 or after 1,000 uses.</li>
+<li>It doesn\u2019t work if the seller pays the fee, or the link already has a reduced TrustGap fee. It ends on 28 February 2027 or after 1,000 uses.</li>
 </ul>`
     },
     {
@@ -38577,6 +39820,10 @@ var MANUAL = {
 <dd>Check the order. If Paid: the seller has until the ship-by time to hand it to the courier, or the case comes to TrustGap. If Shipping: give the courier status.</dd>
 <dt>\u201CHow do invites and half-fee deals work?\u201D</dt>
 <dd>Each seller has an invite link in Settings (it also pops up on their dashboard after they log in). A seller who joins with it gets 50% off the TrustGap fee on their first 2 deals (\u201Chalf-fee deals\u201D). The inviter gets a half-fee deal when that seller completes their first protected deal (item \u20A610,000 or more, no dispute). Half-fee deals are used on the next link automatically (they can untick it), take 50% off the TrustGap fee (never the delivery), can\u2019t be combined with the early-access code, and expire after 90 days. Rewards are blocked for the same person (same bank account, identity or phone). After 5 successful invites a seller becomes a TrustGap Ambassador, and buyers see the badge.</dd>
+<dt>\u201CHow do early-access invites work?\u201D</dt>
+<dd>Everyone who joins the early-access list (or says yes at the end of the survey) gets an invite link. Friends who join with it are counted straight away. Rewards come after launch, for each friend who then uses TrustGap with a verified phone (a seller account or a paid order): a half-fee deal for sellers (up to 5), or one more use of EARLYGAP for buyers (up to 3). Seller rewards are added when the member signs up with the same phone number. Admin \u2192 Sellers shows the top early-access inviters.</dd>
+<dt>\u201CCan I use TrustGap before launch?\u201D</dt>
+<dd>Before launch, seller sign-up is by invitation (when SOFT_LAUNCH is on). The admin lets early-access members in one at a time from CRM \u2192 the member\u2019s page \u2192 \u201CLet in before launch\u201D; they get an SMS (and email) with the sign-up link and must sign up with the same phone number. Anyone else trying to sign up is pointed to the early-access list. Buyers never need an account: they can pay any seller\u2019s link.</dd>
 <dt>\u201CWhen will my item arrive?\u201D</dt>
 <dd>The estimated delivery date is on their tracking page (and in their SMS). It comes from Fez\u2019s timelines: within the same state 1\u20132 days after pickup (up to 3 for remote areas), to another state 3\u20137 working days. It\u2019s an estimate, not a promise; during the festive season deliveries can take a little longer. If it\u2019s past the latest date, check the order with Fez and tell the admin.</dd>
 <dt>\u201CI didn\u2019t get / lost the Fez delivery code.\u201D</dt>
@@ -38735,6 +39982,7 @@ var index_default = {
       if (url.pathname !== "/api/health") await ensureSchema(env);
       const ctx = MINIMAL_CONTEXT.has(url.pathname) ? minimalContext(env, execCtx) : createContext(env, execCtx);
       await enforceLimits(ctx, request, request.method, url.pathname.replace(/\/{2,}/g, "/"));
+      if (Number(request.headers.get("Content-Length") || 0) > MAX_BODY_BYTES) throw tooLarge();
       const raw = request.method === "POST" && url.pathname.startsWith("/webhooks/") ? await request.clone().text() : null;
       const body = request.method === "POST" ? await readBody(request) : {};
       const out = await match.handler({ ctx, request, params: match.params, body, url, raw });
