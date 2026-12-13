@@ -43,7 +43,7 @@ capitals), database `trustgap` → **Deploy/Save**.
 | `TEST_MODE` | Text | `true` (until you go live) |
 | `SITE_URL` | Text | `https://trustgap.co` |
 | `ALLOWED_ORIGINS` | Text | `https://trustgap.co` |
-| `API_URL` | Text | your Worker's address, e.g. `https://trustgap-api.<you>.workers.dev` (shown on the Worker's page) |
+| `API_URL` | Text | `https://api.trustgap.co` (the Worker's custom domain; before you add one, its `https://trustgap-api.<you>.workers.dev` address) |
 | `PAYMENT_PROVIDER` | Text | `mock` (→ `escrowpay` later, step 6) |
 | `IDENTITY_PROVIDER` | Text | `mock` (ignored with `escrowpay`, which verifies people itself; `monnify` only with Flutterwave, step 5) |
 | `LOGISTICS_PROVIDER` | Text | `manual` (→ `fez` later, step 7) |
@@ -60,17 +60,20 @@ PINs and signs rider links: **never change it after launch**, or those become un
 (every 5 minutes). This expires links, releases payments after inspection, sends payouts and
 retries SMS. Google Sheets is copied on every third run.
 
-**f. Check it works:** open `https://trustgap-api.<you>.workers.dev/api/health` in your browser.
+**f. Check it works:** open `https://api.trustgap.co/api/health` (or the workers.dev address) in your browser.
 You should see `{"ok":true,"database":"connected","settings":"ok"}`. If `settings` says something
 else (a missing key, a mistyped provider name, a locked live key), it tells you exactly what to fix.
 With `TEST_MODE = "false"` the public check only says `ok` or not; the details (and a list of risky
 settings) show to you on **Admin → Orders → Settings check**, or on `/api/health` while logged in. The first visit also creates the tables
 (D1 → trustgap → Tables then lists 12). If it says something else, the message tells you what to fix.
 
-**g. Tell the website where the Worker is:** `docs/assets/js/config.js` already points to
-`https://trustgap-api.trustgap-co.workers.dev`. If your Worker's address is different, change it there
-**and** in the `preconnect` line near the top of each page (search the `docs/` folder for
-`trustgap-api.trustgap-co.workers.dev` and replace every match). Commit.
+**g. Tell the website where the Worker is:** `docs/assets/js/config.js` points to the custom domain
+`https://api.trustgap.co` (`API_URL`), and to `https://trustgap-api.trustgap-co.workers.dev`
+(`API_FALLBACK`), which the website tries only when the custom domain can't be reached at all. Keep
+the workers.dev address switched on (Worker → **Settings → Domains & Routes**): it is the fallback, and
+partners' webhooks may still use it. If an address changes, change it in `config.js` **and** in the
+`preconnect` line near the top of each page (search `docs/` for the old address), then run
+`python3 tools/security.py` so the pages' security policy allows it. Commit.
 
 **Updating the Worker later:** when the code changes, a new `worker/dashboard/worker.js` is
 generated (`npm run dashboard-files` in `worker/`). Paste it into **Edit code** again and Deploy.
@@ -892,6 +895,29 @@ every new dispute and for every decision made by someone else. Optional: `TEAM_D
   sent. Warnings help whoever decides; they don't block anything.
 - Camera access only works on `https://` (GitHub Pages is) or `localhost`.
 
+### Dispatch photos (seller, before the courier is booked)
+
+- Before booking the pickup, the seller takes 2 photos (up to 3) of the item and its packaging with the
+  TrustGap camera. They get the same ✓ / ⚠ checks as other evidence (a copy of a listing photo is flagged).
+- Admin and team order pages show them under the packing note, so a "different item" or "damaged" report
+  can be compared with what left the seller.
+- Change the number with the Worker variable **`DISPATCH_PHOTOS`** (Cloudflare → Worker → Settings →
+  Variables): `2` (default), `3`, or `0` to switch the requirement off. Not a secret.
+
+### Dispute decision log
+
+- Every dispute decision now records **what the evidence showed** (a fixed list, e.g. "Item matches the
+  listing", "Item differs from the listing", "No usable evidence") and **whether a fixed rule could have made
+  this decision** (yes / no). The free-text note stays as before. Decisions made before this change show
+  "(not recorded)".
+- **Admin → Orders → Dispute decision log**: a table grouped by report reason and finding, showing the usual
+  outcome and how consistent it was. A group is marked as a possible rule once it has at least 20 decisions
+  with the same outcome 95% of the time. This is a suggestion only: nothing is decided automatically, and
+  turning a pattern into a rule changes the published dispute rules, so the lawyer checks it first.
+- **Download CSV** there (admin and Customer Relations Admin) for a spreadsheet of every decision: reason,
+  evidence counts, finding, fault, outcome, amounts, hours to decide and who decided.
+- Database change: migration `0046` (added automatically when the Worker starts).
+
 ## 12b. Admin CRM
 
 **Admin → CRM** (the admin and the Customer Relations Admin):
@@ -957,7 +983,7 @@ messages are processed by TrustGap's AI provider (Anthropic) to answer them; ask
   (Flutterwave's sandbox). Real money: `TEST_MODE = "false"`, `flutterwave`, live key, `ALLOW_LIVE_PAYMENTS = "true"`.
 - **Rate limits** per connection (codes, logins, payments, reports, survey) and a daily cap on login-code
   SMS across everyone: `OTP_DAILY_LIMIT` (default 300). Login and sign-up give the same reply whether
-  or not a number has an account. For extra protection, add Cloudflare rate-limiting rules too.
+  or not a number has an account. The flood guard (below) sits in front of these.
 - **Why the per-connection limits are high:** MTN, Airtel, Glo and 9mobile put thousands of phones
   behind the same internet address, so a low limit per address would block real people on launch day.
   The address limits only stop floods (for example 120 login codes an hour, 200 checkouts in 10
@@ -969,6 +995,22 @@ messages are processed by TrustGap's AI provider (Anthropic) to answer them; ask
   a frame guard. **Run `python3 tools/security.py` after adding a page or changing `API_URL`.** The
   Worker's own responses send `X-Frame-Options`, `Referrer-Policy`, `Permissions-Policy` and a strict
   policy. For full HTTP headers on the website, serve it through Cloudflare (Pages or a proxy).
+- **Names that look like TrustGap:** a business name containing “TrustGap” (in any spelling, e.g.
+  “Trust-Gap”, “TRU5TGAP”) or staff words such as “support”, “customer care”, “help desk”, “admin” or
+  “refund desk” is refused at sign-up. Accounts made before this aren't changed: search Admin →
+  Sellers for such names once.
+- **Badge:** Trusted seller and Top seller count completed orders of ₦2,000 or more from different
+  buyers (by verified identity, else phone number), never the seller's own. The record shown to
+  buyers still counts every completed order.
+- **Security alerts to sellers:** a text or email and a note under the bell when their payout account is
+  changed, or when their account is logged in on a phone or browser it hasn't seen before (the
+  website keeps a random ID for each device, stored hashed). Their first login after this update only
+  records the device.
+- **“Verify you are human” (Cloudflare Turnstile)** before a login code is texted, a buyer request is
+  created, a payment starts and the assistant's first message, once `TURNSTILE_SECRET_KEY` is set
+  (see “Turnstile and the flood guard” below).
+- **Flood guard:** Cloudflare's rate limiting bindings turn a flood from one connection away before the
+  database is touched (see below). Webhooks are never limited.
 - **`security.txt`** at `/.well-known/security.txt` tells researchers how to report a problem privately.
 
 ## 14. Going live checklist
@@ -1177,3 +1219,71 @@ doesn't count against the database, so the database stays small and fast.
 
 Without the `PHOTOS` binding nothing changes: photos stay in the database. Don't delete the bucket or
 remove the binding once photos have moved, or those photos will stop showing.
+
+## Turnstile and the flood guard (bot protection)
+
+**Cloudflare Turnstile** is the “Verify you are human” check. Most people never see it; Cloudflare
+asks for a tap only when it isn't sure. It guards the actions bots abuse: texting a login or sign-up
+code, creating a buyer request, starting a payment (with the buyer's ID check) and the assistant's
+first message (the rest of that chat gets a 30-minute pass).
+
+1. Cloudflare dashboard → **Turnstile** → your widget. Under **Hostnames**, list `trustgap.co`,
+   `www.trustgap.co`, `trustgap.pages.dev` and `trustgap-co.github.io` (and `localhost` to test).
+   Widget mode **Managed**.
+2. The **site key** is public and is already in `worker/wrangler.toml` as `TURNSTILE_SITE_KEY`
+   (`0x4AAAAAAGrN6twgja8scFgY`). Dashboard deploys: add it under **Settings → Variables and Secrets**
+   as **Text** `TURNSTILE_SITE_KEY`.
+3. Copy the widget's **secret key** and add it in the Worker under **Settings → Variables and
+   Secrets** as type **Secret**, named `TURNSTILE_SECRET_KEY`. Never put it in GitHub or a chat.
+4. That's it: once both are set, `/api/config` publishes the site key and the website shows the
+   check. To switch it off, delete `TURNSTILE_SECRET_KEY`.
+
+If Cloudflare's checker can't be reached, the Worker lets people through (and logs it) rather than
+lock everyone out; the rate limits still apply. A visitor whose browser blocks
+`challenges.cloudflare.com` sees “The security check couldn't load”.
+
+**The flood guard** uses the Workers rate limiting binding (`[[ratelimits]]` in `wrangler.toml`):
+per connection, at most 60 POSTs every 10 seconds and 600 requests a minute, counted in memory at
+each Cloudflare location, so a flood is refused before D1 is read or written and can't use up the
+free plan's daily database writes. It replaces the WAF rate-limiting rule: that rule only covers
+traffic through a zone, and it isn't needed now. The limits are high on purpose (many phones share one
+mobile-network address). The D1 limits per action stay behind it.
+
+The dashboard can't add a rate limiting binding, so it only comes with a terminal deploy: from
+`worker/`, `npm install`, `npx wrangler login`, then `npx wrangler deploy`. `wrangler.toml` has
+`keep_vars = true`, so the variables you set in the dashboard stay as they are (secrets too). Later
+updates can go back to pasting `worker.js` in the dashboard; check under **Settings → Bindings**
+that nothing was removed. Without the binding the Worker simply skips the flood guard.
+
+## Ad landing pages (buy.html and sell.html)
+
+Two pages for cold traffic from ads, each with one goal: joining the early-access list.
+
+The form on these two pages is the short version: role, first name, one box for a WhatsApp
+number or an email, an "I am 18 or older" box and the contact permission. In the Google Sheet
+these rows have an empty State column, and Age range reads `18+ (confirmed)`. The full form on
+`early-access.html` is unchanged. Match the ad headline to the page's hero, for example
+"Paid and received nothing?" for buyers or "Stop chasing payment" for sellers.
+`buy.html` is for buyers ("paid and received nothing", "item not as described", "seller
+disappeared", "safe WhatsApp shopping"); `sell.html` is for sellers ("secure payment before
+dispatch", "stop chasing payment", "pay-on-delivery refusal"). They are not in the menu. The only
+links to them are "See the real problem" on `buyers.html` and `sellers.html`.
+
+- **Launch switch:** with `launched: true` in `docs/assets/js/site-info.js`, the pages switch by
+  themselves like the rest of the site: on `sell.html` every button becomes "Create a free seller
+  account" (seller sign-up); on `buy.html` it becomes "Start a protected deal" (a buyer request, when
+  `BUYER_REQUESTS` is on) or "Check a link before you pay". The early-access form and the launch-date
+  offer are replaced by a sign-up section (`#start`). Nothing to edit in the pages.
+- Every "Get early access" button scrolls to the form on the same page (`#join`), with Buy or Sell
+  already chosen. On phones a bar keeps the button on screen until the form is in view. No chat
+  bubble and no test bar, so nothing competes with the form.
+- Sign-ups go to the same early-access list as `early-access.html`, marked `joined_via` = "buy
+  landing page" or "sell landing page", with the ad's UTM tags (`landing_page` = buy.html / sell.html).
+- Tag every ad link so buyer and seller campaigns can be compared, for example
+  `https://trustgap.co/buy.html?utm_source=facebook&utm_medium=paid_social&utm_campaign=buyers_dec&utm_content=paid_nothing`
+  and `https://trustgap.co/sell.html?utm_source=instagram&utm_medium=paid_social&utm_campaign=sellers_dec&utm_content=chasing_payment`.
+  Meta adds `fbclid` by itself.
+- Events: `lp_view`, `lp_cta_click` (with the button's position), `lp_how_click`, then
+  `early_access_signup` (Meta Pixel **Lead**) with `via` = `lp_buy` or `lp_sell`.
+- Change the copy in the two HTML files, then run `python3 tools/seo.py` and
+  `python3 tools/security.py`. Keep the survey numbers and sources in step with the survey report.
