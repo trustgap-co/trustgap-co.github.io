@@ -48,6 +48,9 @@ PAGES = {
     'contact.html': ('Contact TrustGap: questions, orders, delivery and partnerships', 'Contact', '0.7'),
     'survey.html': (None, 'Survey', '0.6'),
     'early-access.html': (None, 'Early access', '0.7'),
+    # Ad landing pages for cold traffic: not in the menus, reached from ads and from "See the real problem".
+    'buy.html': (None, 'For buyers: the real problem', '0.6'),
+    'sell.html': (None, 'For sellers: the real problem', '0.6'),
     'legal/index.html': (None, 'Policies', '0.5'),
     'learn/index.html': (None, 'Blog', '0.8'),
 }

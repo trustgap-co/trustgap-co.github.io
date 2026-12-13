@@ -29,13 +29,13 @@ CSP = '; '.join([
     # and Google signals, Google Ads conversions/remarketing/Conversion Linker and user-data beacons.
     # TikTok pixel: loaded by analytics.js (a GTM Custom HTML tag would be blocked).
     # Google's own country domains can't be wildcarded, so the ones TrustGap's visitors use are listed.
-    "script-src 'self' https://*.googletagmanager.com https://tagmanager.google.com https://www.googleadservices.com https://www.google.com https://connect.facebook.net https://analytics.tiktok.com https://ads.tiktok.com",
+    "script-src 'self' https://*.googletagmanager.com https://tagmanager.google.com https://www.googleadservices.com https://www.google.com https://connect.facebook.net https://analytics.tiktok.com https://ads.tiktok.com https://challenges.cloudflare.com",
     "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://www.googletagmanager.com https://tagmanager.google.com",
     "font-src 'self' data: https://fonts.gstatic.com",
     "img-src 'self' data: blob: https: http://localhost:8787",
-    f"connect-src 'self' {API} http://localhost:8787 https://*.google-analytics.com https://*.analytics.google.com https://*.googletagmanager.com https://*.google.com https://*.google.com.ng https://*.google.co.uk https://*.g.doubleclick.net https://ad.doubleclick.net https://www.googleadservices.com https://pagead2.googlesyndication.com https://*.facebook.com https://analytics.tiktok.com https://ads.tiktok.com https://*.tiktokw.us https://api.web3forms.com",
+    f"connect-src 'self' {API} http://localhost:8787 https://*.google-analytics.com https://*.analytics.google.com https://*.googletagmanager.com https://*.google.com https://*.google.com.ng https://*.google.co.uk https://*.g.doubleclick.net https://ad.doubleclick.net https://www.googleadservices.com https://pagead2.googlesyndication.com https://*.facebook.com https://analytics.tiktok.com https://ads.tiktok.com https://*.tiktokw.us https://api.web3forms.com https://challenges.cloudflare.com",
     "media-src 'self' blob:",
-    "frame-src https://www.googletagmanager.com https://td.doubleclick.net https://*.doubleclick.net",
+    "frame-src https://challenges.cloudflare.com https://www.googletagmanager.com https://td.doubleclick.net https://*.doubleclick.net",
     "object-src 'none'",
     "base-uri 'self'",
     "form-action 'self'",
