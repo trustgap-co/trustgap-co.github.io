@@ -39,7 +39,7 @@ PAGES = {
     'how.html': (None, 'How it works', '0.9'),
     'buyers.html': ('Buy safely from WhatsApp & Instagram sellers in Nigeria · TrustGap', 'For buyers', '0.9'),
     'sellers.html': ('Sell on WhatsApp & Instagram with payment secured before dispatch · TrustGap', 'For sellers', '0.9'),
-    'fees.html': ('TrustGap fees: 1.5% protection fee and calculator · TrustGap', 'Fees', '0.8'),
+    'fees.html': ('TrustGap fees: one 4% fee and a calculator · TrustGap', 'Fees', '0.8'),
     'check.html': ('Is this deal safe? Free check before you pay · TrustGap', 'Deal safety check', '0.8'),
     'quiz.html': (None, 'Spot the Scam', '0.7'),
     'link-check.html': ('Is this a real TrustGap link or receipt? Check before you pay · TrustGap', 'Check a link', '0.7'),
@@ -95,7 +95,7 @@ SERVICE = {
                     'seller is paid only after delivery with the buyer’s PIN and an inspection window. Published dispute, '
                     'return and refund rules.'),
     'offers': {'@type': 'Offer', 'priceCurrency': 'NGN', 'description':
-               'TrustGap fee: 1.5% of the item price up to ₦200,000, then 1% (minimum ₦100, maximum ₦15,000). Payment processing is passed on at cost (capped at ₦2,000 plus the payout fee). Buyer and seller choose who pays.'},
+               'TrustGap fee: 4% of the item price, at least ₦1,000 and at most ₦30,000, with nothing added on top. Delivery is priced for the route. Buyer and seller choose who pays each part.'},
 }
 
 

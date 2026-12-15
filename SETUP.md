@@ -693,8 +693,9 @@ How it behaves:
 
 ### a. Survey and early-access answers → Google Sheets (through Make)
 
-The survey (`survey.html`) and the early-access form (`early-access.html`) send each response
-straight from the visitor's browser to **one Make.com webhook**. The Worker isn't involved.
+The survey (`survey.html`), the early-access form (`early-access.html`) and the ad landing pages
+(`buy.html`, `sell.html`) send each response to the Worker (`/api/leads`), which checks it, keeps the
+early-access list, and forwards it to **one Make.com webhook**.
 
 1. **Google Sheet:** create a sheet called e.g. `TrustGap leads` with two tabs, **Survey** and
    **Early access**. Put these headings in row 1 (any order; Make maps them by name):
@@ -704,14 +705,14 @@ straight from the visitor's browser to **one Make.com webhook**. The Worker isn'
      s_channels, s_channels_other, s_orders, s_payment, s_payment_other, s_problem, s_problem_other,
      s_lost_money, s_would_use, s_would_use_other, s_stop, s_stop_other, s_fee, state, age_range,
      under_18, safer_change, early_access, name, business_name, phone, email, channel, seller_pilot,
-     research_contact, lead_id, promo_code, seconds_taken, device, survey_version, submission_id`
+     research_contact, lead_id, promo_code, seconds_taken, device, survey_version, submission_id, invite_code, invited_by, repeat`
    - **Early access:** `submitted_at_lagos, joined_via, mode, source, medium, campaign, ad, term, click_from, landing_page, referrer, role, name, business_name,
-     category, phone, email, channel, state, age_range, consent, promo_code, device, submission_id`
+     category, phone, email, channel, state, age_range, consent, promo_code, device, submission_id, invite_code, invited_by, repeat`
 2. **Make:** create a new scenario. Add **Webhooks → Custom webhook**, create a webhook (e.g.
    "TrustGap leads") and copy its URL (it starts with `https://hook.` and ends in `.make.com/…`).
 3. In Cloudflare → your Worker → Settings → Variables and Secrets, add a **Secret** named
    `LEADS_WEBHOOK_URL` with that URL. The website sends answers to the Worker (`/api/leads`), which
-   checks them (size, bots, duplicates, at most 6 an hour per connection) and forwards them to Make.
+   checks them (size, bots, duplicates, one early-access row per person) and forwards them to Make.
    The Make address is never in the website. (Until the secret is set, visitors are told their
    answers couldn't be saved.) **If you ever had the old URL in `site-info.js`, it was public: in Make,
    create a new webhook, use that for the secret, and delete the old one.**
@@ -723,7 +724,23 @@ straight from the visitor's browser to **one Make.com webhook**. The Worker isn'
    - Route 2, filter **form = early_access** → **Add a row** to the **Early access** tab.
    - Optional: on route 2 (and on route 1 when `early_access = yes`), send a WhatsApp/SMS through your
      KudiSMS module: "Welcome to TrustGap early access! Your code {{promo_code}} removes the TrustGap
-     fee from your first deal after launch."
+     fee from your first deal after launch." **Add the filter `repeat = no`** to that module, so
+     someone who joins twice (e.g. the survey, then the early-access form) gets it once.
+
+**One person, one row.** The Worker keeps each early-access member once (by phone number, or email):
+- The **Early access** tab gets one row per person. The early-access form sent again by someone who
+  already has a row there isn't forwarded, unless it brings a phone or email they hadn't given before
+  (then it comes with `repeat = yes`).
+- The **Survey** tab still gets every completed survey (they're research answers). A survey from someone
+  already on the list has `repeat = yes`.
+- `invite_code` is the same on every row from the same person, on both tabs: sort or filter by it to see
+  one person's rows together. Phone numbers always arrive as `+234…`.
+- If someone gives a WhatsApp number in one form and only an email in another **on the same phone**, the
+  website remembers the first and they stay one member (and one CRM contact). On a different phone,
+  there's nothing to link them, so they can still appear twice: they show under **Admin → CRM →
+  Possible duplicates** (same name, one with a phone and one with an email), where **Merge** makes them
+  one contact (see 12b).
+- Rows that went to the sheet before this change aren't touched; delete any old duplicates by hand.
 6. Turn the scenario **on** (immediately).
 
 What's sent, and what isn't:
@@ -933,6 +950,25 @@ every new dispute and for every decision made by someone else. Optional: `TEAM_D
 - **Group email** (admin only, from Contacts): to the people matching the filters who agreed to news and
   offers, each with their own opt-out link, sent in batches. Opting out stops offers for that person
   in every role (seller, buyer, subscriber).
+- **Possible duplicates** (Overview, and on the contact's page): two early-access entries with the same
+  name where one gave a phone and the other only an email. **Merge** keeps the older entry and adds the
+  other's phone or email, role, invites and opt-out to it; notes, tags and follow-ups move across. The
+  newer entry's invite code keeps working and counts for the kept one. Entries with two different phone
+  numbers (or two different emails) are never merged. The Google Sheet isn't changed: delete the extra
+  row there by hand if you want.
+- **Email sequence** (CRM → Email sequence): up to 12 emails that go by themselves to the early-access
+  list, one after another. For each email: subject, message, days to wait (email 1: after they join;
+  later ones: after the previous email), who gets it (everyone, sellers, or buyers; "both" gets either)
+  and an on/off switch. Fill-ins: `{first_name}`, `{invite_link}`, `{early_access_code}`. **Send me a
+  test** sends it to you with a sample name. Only the admin edits; the CR Admin can view.
+  - It stops for a person when they sign up as a seller or pay for an order (matched by phone or
+    email), opt out (link in every email), or the team taps **Stop sequence** on their contact page.
+  - It only reaches people with an email: WhatsApp-only members get nothing from it.
+  - Sends between 8am and 8pm Lagos time, at most **80 a day** (Resend's free plan is 100 a day, shared
+    with every other email). Change it with the `EA_SEQUENCE_DAILY_LIMIT` variable (Cloudflare →
+    Worker → Settings → Variables). Anyone left over gets theirs the next day.
+  - People agreed to hear about early access and the launch only: keep the emails to that.
+  - Needs migration `0048_early_access_merge_and_sequence.sql` (the Worker applies it by itself).
 
 ## 12c. Templates, duplicates and the inspection window (sellers)
 
@@ -1026,7 +1062,7 @@ messages are processed by TrustGap's AI provider (Anthropic) to answer them; ask
 - [ ] GA4 and Meta Pixel IDs set; events checked with `?debug_tracking=1`; lawyer confirms
       whether analytics may be on by default (`requireConsent`)
 - [ ] `LEADS_WEBHOOK_URL` secret set (a new Make webhook; the old public one deleted); a test survey and early-access row arrive in the sheet
-- [ ] Admin → Orders → **Settings check** shows no ⚠ warnings (payments not on `mock`, identity on `monnify`, long `APP_SECRET` and `ADMIN_PASSWORD`, https addresses)
+- [ ] Admin → Orders → **Settings check** shows no ⚠ warnings (payments not on `mock`, identity checks live (EscrowPay does them once `PAYMENT_PROVIDER = escrowpay`), long `APP_SECRET` and `ADMIN_PASSWORD`, https addresses)
 - [ ] `docs/.well-known/security.txt` and `docs/security.txt`: `[SECURITY EMAIL]` replaced with a mailbox you check
 - [ ] `launched: true` in site-info.js on launch day
 - [ ] Merchant agreement checked: reserves, chargebacks, prohibited items, whether the 2% is capped
