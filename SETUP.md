@@ -509,7 +509,18 @@ With Fez (`worker/src/providers/logistics/fez.js`, built from Fez's API docs):
 
 **Referrals.** On by default. Optional Text variables: `REFERRALS` (`off` to switch it off),
 `REFERRAL_WELCOME_DEALS` (2), `REFERRAL_REWARD_DEALS` (1), `REFERRAL_MIN_ORDER_NAIRA` (10000, item
-price), `REFERRAL_MONTHLY_CAP` (10), `REFERRAL_CREDIT_DAYS` (90), `REFERRAL_AMBASSADOR_AT` (5).
+price), `REFERRAL_CREDIT_DAYS` (90), `REFERRAL_AMBASSADOR_AT` (5). There is no monthly limit on
+rewards (`REFERRAL_MONTHLY_CAP` is no longer used; you can delete it).
+
+**Buyer referrals.** Start automatically the day after the EARLYGAP offer ends (`PROMO_ENDS`, 28 Feb
+2027). After a completed order, the buyer's tracking page shows their code (TGB-XXXXXX) with "Invite a
+buyer" and "Invite a seller" buttons. A friend who types the code on their first order gets 50% off
+their share of the TrustGap fee; a seller who signs up with it gets the usual welcome half-fee deals.
+When that friend's first deal completes (no dispute, item at least `REFERRAL_MIN_ORDER_NAIRA`), the
+buyer earns 50% off their own share of the fee on a later order, used by typing their own code. Rewards
+last `REFERRAL_CREDIT_DAYS`. No limit. Optional Text variables: `BUYER_REFERRALS` (`off` to switch it
+off), `BUYER_REFERRALS_START` (`YYYY-MM-DD` to start on another day), `BUYER_REFERRAL_REWARDS` (1).
+Admin → Sellers → "Top buyer inviters" shows who brought people in.
 
 **Delivery estimates.** TrustGap shows buyers and sellers an estimated delivery date from Fez's
 published timelines. Change them if Fez does (Text variables): `ETA_SAME_STATE_HOURS` (default
@@ -804,15 +815,15 @@ only before. Use those classes if you add more buttons.
 
 ### c. The early-access code (EARLYGAP)
 
-**What it gives:** no TrustGap fee (1.5%) on one deal. TrustGap only ever gives away its own fee:
-Flutterwave's processing and the courier are still paid in full, so a deal with the code earns
-TrustGap ₦0, never less.
+**What it gives:** 50% off the TrustGap fee on one deal. TrustGap only ever gives away its own fee:
+payment processing and the courier are still paid in full, so a deal with the code never earns
+TrustGap less than ₦0.
 
-- **Sellers** enter it in **Early-access code** when creating a link. The live preview shows the fee
-  crossed out. The link has no TrustGap fee at all, whoever was paying it (buyer, seller or both).
+- **Sellers** enter it in **Early-access code** when creating a link. The live preview shows the
+  reduced fee. The link's TrustGap fee is halved, whoever pays it (buyer, seller or both).
   Once per seller account. If that link expires or is cancelled unpaid, they can use it again.
 - **Buyers** tap **Have an early-access code?** on step 1 of a link. Their share of the TrustGap fee is
-  removed from their total (all of it if they pay the fee, half on a 50/50 deal). The seller's payout
+  halved. The seller's payout
   doesn't change. Once per buyer phone number. If the seller pays the whole fee, or the link already
   has no fee, there's nothing for a buyer's code to remove, and they're told to keep it.
 - The discount is part of the terms the buyer accepts, and shows on their tracking page.
@@ -956,6 +967,25 @@ every new dispute and for every decision made by someone else. Optional: `TEAM_D
   newer entry's invite code keeps working and counts for the kept one. Entries with two different phone
   numbers (or two different emails) are never merged. The Google Sheet isn't changed: delete the extra
   row there by hand if you want.
+- **Import from the Google Sheet** (admin, CRM overview): download the **Survey** or **Early access**
+  tab as CSV (File → Download → Comma-separated values) and choose it. **Check the file** shows what
+  would happen; **Import** adds them. Only rows where the person asked to be contacted are added
+  (`early_access = yes` on the Survey tab, `consent = yes` on the Early access tab) with a phone or
+  email. People already on the list are skipped (a missing phone or email is filled in), so importing
+  the same tab again is safe. Nobody is messaged by the import, and the `invite_code` from the sheet is
+  kept so codes already sent out keep working. People imported with an email join the email sequence.
+- **SMS or email to the early-access list** (Admin → Announcements): choose **Early-access list:
+  sellers (and “both”)** or **Early-access list: buyers (and everyone else)**. Each person is in one group
+  only, so send each group its own message and put the right link in the SMS text (e.g.
+  `trustgap.co/sell.html` for sellers, `trustgap.co/buy.html` for buyers). People who opted out, or who
+  already sell on TrustGap or have paid for an order, are left out. Every text and email to the list
+  has a stop link, and texts go on KudiSMS's promotional route (numbers on Do-Not-Disturb don't get
+  them). The preview shows the count and the KudiSMS cost; send yourself a test first.
+  Texts go out 20 at a time: the first batch at once, then the next one every 5 minutes (400 people
+  take about 1 hour 40 minutes). This needs the 5-minute cron trigger (section 1e). If the "waiting"
+  number under **Sent** doesn't go down, check Cloudflare → Worker → Settings → Trigger events, and use
+  **Send waiting texts now** meanwhile (20 per tap). Raise `ANNOUNCE_PER_RUN` (e.g. 40) on a paid plan. Keep the content
+  to early access and the launch: that's what they agreed to.
 - **Email sequence** (CRM → Email sequence): up to 12 emails that go by themselves to the early-access
   list, one after another. For each email: subject, message, days to wait (email 1: after they join;
   later ones: after the previous email), who gets it (everyone, sellers, or buyers; "both" gets either)
