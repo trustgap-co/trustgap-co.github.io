@@ -261,6 +261,7 @@ __export(common_exports, {
   CONDITIONS: () => CONDITIONS,
   DISPUTE_CATEGORIES: () => DISPUTE_CATEGORIES,
   EXPIRY_OPTIONS: () => EXPIRY_OPTIONS,
+  FINDINGS: () => FINDINGS,
   HELD_STATUSES: () => HELD_STATUSES,
   HOUR: () => HOUR,
   INSPECTION_OPTIONS: () => INSPECTION_OPTIONS,
@@ -357,7 +358,7 @@ function identityOk(config, s) {
   if (!s?.identity_verified_at) return false;
   return config?.identityProvider !== "escrowpay" || Boolean(s.escrow_party_id);
 }
-var CONDITIONS, EXPIRY_OPTIONS, BUYER_DISPUTE_CATEGORIES, DISPUTE_CATEGORIES, HELD_STATUSES, HOUR, iso, addHours, str, getSeller, getDeal, getOrder, trackUrl, payUrl, CASE_UPDATE_HOURS, caseRef, caseUpdateBy, detailText, eventStmt, logEvent, ledgerRow, INSPECTION_OPTIONS, sandboxName;
+var CONDITIONS, EXPIRY_OPTIONS, BUYER_DISPUTE_CATEGORIES, DISPUTE_CATEGORIES, FINDINGS, HELD_STATUSES, HOUR, iso, addHours, str, getSeller, getDeal, getOrder, trackUrl, payUrl, CASE_UPDATE_HOURS, caseRef, caseUpdateBy, detailText, eventStmt, logEvent, ledgerRow, INSPECTION_OPTIONS, sandboxName;
 var init_common = __esm({
   "src/core/common.js"() {
     init_db();
@@ -381,6 +382,21 @@ var init_common = __esm({
       not_shipped: "Seller did not ship in time",
       seller_issue: "Raised by seller",
       returned_item_problem: "Returned item isn\u2019t what was delivered"
+    };
+    FINDINGS = {
+      matches_listing: "What arrived matches the listing and the dispatch photos",
+      differs_from_listing: "What arrived differs from the listing (wrong item, size, colour, missing parts)",
+      damaged_in_transit: "Intact in the dispatch photos, damaged on arrival",
+      damaged_before_dispatch: "Damage or fault already visible in the seller\u2019s own photos",
+      fake_or_faulty: "The item is fake or does not work",
+      courier_not_delivered: "The courier record shows it was not delivered, or it was lost",
+      courier_delivered: "The courier record and the PIN show it was delivered",
+      no_evidence: "Not enough evidence from the person reporting",
+      evidence_doubtful: "The evidence looks unreliable (old, reused or copied photos)",
+      changed_mind: "The buyer changed their mind; nothing wrong with the item",
+      seller_did_not_ship: "The seller did not ship in time",
+      parties_agreed: "The buyer and seller agreed an outcome",
+      other: "Something else (explained in the note)"
     };
     HELD_STATUSES = ["paid", "shipping", "delivered", "disputed"];
     HOUR = 36e5;
@@ -1873,6 +1889,12 @@ function loadConfig(env) {
     maxIdentityAttempts: 3,
     // Largest deal a seller can create themselves; above it they contact support, and the admin can
     // raise the limit for that seller (Admin → Sellers).
+    // Cloudflare Turnstile (the "are you a person?" check) on login codes, buyer requests, checkout and
+    // the assistant: on once TURNSTILE_SECRET_KEY (a Secret) is set. TURNSTILE_SITE_KEY is public.
+    turnstile: {
+      secret: String(env.TURNSTILE_SECRET_KEY || "").trim(),
+      siteKey: String(env.TURNSTILE_SITE_KEY || "").trim()
+    },
     // The assistant (chat bubble): on once ANTHROPIC_API_KEY is set (ASSISTANT = off switches it off).
     assistant: {
       enabled: Boolean(String(env.ANTHROPIC_API_KEY || "").trim()) && String(env.ASSISTANT || "").trim().toLowerCase() !== "off",
@@ -1898,7 +1920,7 @@ function loadConfig(env) {
       otherStateKobo: num(env.DELIVERY_OTHER_STATE_NAIRA, 6e3) * 100,
       vatPercent: num(env.DELIVERY_VAT_PERCENT, 7.5)
     },
-    // Early-access code: removes the TrustGap fee from one deal per seller account and one order per
+    // Early-access code: 50% off the TrustGap fee on one deal per seller account and one order per
     // buyer phone number, until the end date (inclusive, Lagos time) or until it has been used
     // PROMO_MAX_USES times. Leave PROMO_CODE empty to switch the offer off.
     promo: {
@@ -1906,6 +1928,9 @@ function loadConfig(env) {
       endsAt: env.PROMO_ENDS === "" ? null : /* @__PURE__ */ new Date(`${env.PROMO_ENDS || "2027-02-28"}T23:59:59+01:00`),
       maxUses: num(env.PROMO_MAX_USES, 1e3)
     },
+    // Photos of the item and its packaging the seller must take before booking the courier (2 or 3;
+    // DISPATCH_PHOTOS = 0 switches the requirement off, the seller can still add up to 3).
+    dispatchPhotos: Math.min(3, Math.max(0, num(env.DISPATCH_PHOTOS, 2))),
     // The default inspection window on a new link; the seller can choose 12 hours to 3 days.
     inspectionHours: [12, 24, 48, 72].includes(num(env.INSPECTION_HOURS, 24)) ? num(env.INSPECTION_HOURS, 24) : 24,
     // Referrals (core/referrals.js). REFERRALS = "off" switches the programme off.
@@ -1928,9 +1953,16 @@ function loadConfig(env) {
       welcomeDeals: num(env.REFERRAL_WELCOME_DEALS, 2),
       rewardDeals: num(env.REFERRAL_REWARD_DEALS, 1),
       minOrderKobo: num(env.REFERRAL_MIN_ORDER_NAIRA, 1e4) * 100,
-      monthlyCap: num(env.REFERRAL_MONTHLY_CAP, 10),
       creditDays: num(env.REFERRAL_CREDIT_DAYS, 90),
       ambassadorAt: num(env.REFERRAL_AMBASSADOR_AT, 5)
+    },
+    // Buyer referrals (core/buyer-referrals.js): a buyer invites buyers or sellers with their code and earns
+    // 50% off their share of the TrustGap fee on a later order. Starts when EARLYGAP ends (PROMO_ENDS),
+    // or on BUYER_REFERRALS_START (YYYY-MM-DD). BUYER_REFERRALS = "off" switches it off.
+    buyerReferrals: {
+      on: String(env.BUYER_REFERRALS || "on").trim().toLowerCase() !== "off",
+      startsAt: /^\d{4}-\d{2}-\d{2}$/.test(String(env.BUYER_REFERRALS_START || "").trim()) ? /* @__PURE__ */ new Date(`${String(env.BUYER_REFERRALS_START).trim()}T00:00:00+01:00`) : env.PROMO_ENDS === "" ? null : new Date((/* @__PURE__ */ new Date(`${env.PROMO_ENDS || "2027-02-28"}T23:59:59+01:00`)).getTime() + 1e3),
+      rewardDeals: num(env.BUYER_REFERRAL_REWARDS, 1)
     },
     // Delivery estimates (lib/eta.js), from the courier's timelines: same state 24-48 hours after pickup
     // (up to 72 for remote areas), another state 3-7 working days. ETA_BUSY_UNTIL (YYYY-MM-DD) shows a
@@ -3640,6 +3672,24 @@ async function hit(ctx, key2, max, seconds) {
   return row.count <= max;
 }
 __name(hit, "hit");
+async function floodGuard(env, request) {
+  const ip = request.headers.get("CF-Connecting-IP");
+  if (!ip) return;
+  const key2 = connectionKey(ip);
+  const checks = [env?.FLOOD_ANY];
+  if (request.method === "POST") checks.push(env?.FLOOD_POST);
+  for (const limiter of checks) {
+    if (!limiter?.limit) continue;
+    let ok = true;
+    try {
+      ({ success: ok } = await limiter.limit({ key: key2 }));
+    } catch (err) {
+      console.error("[flood guard]", err);
+    }
+    if (!ok) throw new UserError("Too many requests from this connection. Please wait a minute and try again.", 429);
+  }
+}
+__name(floodGuard, "floodGuard");
 async function enforceLimits(ctx, request, method, path3) {
   const ip = request.headers.get("CF-Connecting-IP");
   if (!ip || !ctx.env?.DB) return;
@@ -3778,6 +3828,157 @@ __name(buyerPromoUses, "buyerPromoUses");
 init_db();
 init_crypto();
 init_common();
+
+// src/core/buyer-referrals.js
+init_db();
+init_crypto();
+init_common();
+var isBuyerCode = /* @__PURE__ */ __name((code) => /^TGB-[A-Z0-9]{6}$/.test(String(code || "").trim().toUpperCase()), "isBuyerCode");
+var firstName = /* @__PURE__ */ __name((name) => String(name || "").trim().split(/\s+/)[0] || "A friend", "firstName");
+function buyerProgramOn(ctx) {
+  const cfg = ctx.config.buyerReferrals;
+  return Boolean(cfg?.on) && (!cfg.startsAt || ctx.now() >= cfg.startsAt);
+}
+__name(buyerProgramOn, "buyerProgramOn");
+async function buyerCode(ctx, phone, name = null) {
+  const have = await first(ctx.env, "SELECT code FROM buyer_codes WHERE phone = ?", phone);
+  if (have) return have.code;
+  for (let i = 0; i < 5; i++) {
+    const code = humanRef("TGB");
+    const res = await run(ctx.env, "INSERT OR IGNORE INTO buyer_codes (phone, code, name, created_at) VALUES (?, ?, ?, ?)", phone, code, name ? firstName(name) : null, iso(ctx.now()));
+    if (res.meta.changes === 1) return code;
+    const now = await first(ctx.env, "SELECT code FROM buyer_codes WHERE phone = ?", phone);
+    if (now) return now.code;
+  }
+  throw new Error("Could not create an invite code.");
+}
+__name(buyerCode, "buyerCode");
+var findBuyerCode = /* @__PURE__ */ __name((ctx, code) => isBuyerCode(code) ? first(ctx.env, "SELECT * FROM buyer_codes WHERE code = ?", String(code).trim().toUpperCase()) : null, "findBuyerCode");
+var AVAILABLE = `FROM buyer_credits c LEFT JOIN orders o ON o.id = c.used_order_id
+  WHERE c.phone = ? AND c.expires_at > ? AND (c.used_order_id IS NULL OR o.status IN ('awaiting_payment', 'cancelled'))`;
+var rewardsLeft = /* @__PURE__ */ __name(async (ctx, phone) => (await first(ctx.env, `SELECT COUNT(*) n ${AVAILABLE}`, phone, iso(ctx.now()))).n, "rewardsLeft");
+async function hasPaidOrder(ctx, phone) {
+  return Boolean(await first(ctx.env, "SELECT id FROM orders WHERE buyer_phone = ? AND status NOT IN ('awaiting_payment', 'cancelled') LIMIT 1", phone));
+}
+__name(hasPaidOrder, "hasPaidOrder");
+async function checkBuyerCode(ctx, input) {
+  if (!buyerProgramOn(ctx)) throw new UserError("Invite codes aren\u2019t open yet. Check back soon.");
+  const row = await findBuyerCode(ctx, input);
+  if (!row) throw new UserError("That code isn\u2019t valid. Check it and try again.");
+  return row.code;
+}
+__name(checkBuyerCode, "checkBuyerCode");
+async function buyerCodeFor(ctx, code, phone) {
+  await checkBuyerCode(ctx, code);
+  const row = await findBuyerCode(ctx, code);
+  if (row.phone === phone) {
+    const credit = await first(ctx.env, `SELECT c.id ${AVAILABLE} ORDER BY c.expires_at LIMIT 1`, phone, iso(ctx.now()));
+    if (!credit) throw new UserError("That\u2019s your own code, and you have no rewards on it right now. You earn one when someone you invite completes their first deal. Go back to step 1 and remove it to continue.", 409);
+    return { mode: "own", creditId: credit.id, code: row.code };
+  }
+  if (await hasPaidOrder(ctx, phone)) {
+    throw new UserError("A friend\u2019s invite code is for your first TrustGap order only. Go back to step 1 and remove it to continue.", 409);
+  }
+  return { mode: "welcome", referrer: row.phone, code: row.code };
+}
+__name(buyerCodeFor, "buyerCodeFor");
+async function holdBuyerCode(ctx, use, phone, orderId) {
+  if (use.mode === "own") {
+    await run(ctx.env, "UPDATE buyer_credits SET used_order_id = ? WHERE id = ?", orderId, use.creditId);
+    return;
+  }
+  await run(ctx.env, "DELETE FROM buyer_referrals WHERE referred_phone = ? AND status = 'pending'", phone);
+  await run(
+    ctx.env,
+    "INSERT OR IGNORE INTO buyer_referrals (referrer_phone, kind, referred_phone, status, created_at) VALUES (?, 'buyer', ?, 'pending', ?)",
+    use.referrer,
+    phone,
+    iso(ctx.now())
+  );
+}
+__name(holdBuyerCode, "holdBuyerCode");
+async function recordSellerFromBuyer(ctx, sellerId, code, grant2) {
+  if (!buyerProgramOn(ctx)) return null;
+  const row = await findBuyerCode(ctx, code);
+  const seller = row && await getSeller(ctx, sellerId);
+  if (!seller || row.phone === seller.phone) return null;
+  const res = await run(
+    ctx.env,
+    "INSERT OR IGNORE INTO buyer_referrals (referrer_phone, kind, referred_seller_id, status, created_at) VALUES (?, 'seller', ?, 'pending', ?)",
+    row.phone,
+    sellerId,
+    iso(ctx.now())
+  );
+  if (res.meta.changes !== 1) return null;
+  await grant2(ctx, sellerId, ctx.config.referrals.welcomeDeals, "welcome");
+  return row;
+}
+__name(recordSellerFromBuyer, "recordSellerFromBuyer");
+async function buyerInviter(ctx, code) {
+  if (!buyerProgramOn(ctx)) return null;
+  const row = await findBuyerCode(ctx, code);
+  return row ? { name: row.name || "A TrustGap buyer" } : null;
+}
+__name(buyerInviter, "buyerInviter");
+async function rewardBuyerReferral(ctx, order) {
+  if (!buyerProgramOn(ctx)) return [];
+  const refs = await all(ctx.env, `SELECT * FROM buyer_referrals WHERE status = 'pending'
+    AND ((kind = 'buyer' AND referred_phone = ?) OR (kind = 'seller' AND referred_seller_id = ?))`, order.buyer_phone, order.seller_id);
+  if (!refs.length) return [];
+  const deal = await first(ctx.env, "SELECT item_price FROM deals WHERE id = ?", order.deal_id);
+  if (deal.item_price < ctx.config.referrals.minOrderKobo) return [];
+  if (await first(ctx.env, "SELECT id FROM disputes WHERE order_id = ?", order.id)) return [];
+  const seller = await getSeller(ctx, order.seller_id);
+  const done = [];
+  for (const ref of refs) {
+    const block = /* @__PURE__ */ __name((note) => run(ctx.env, "UPDATE buyer_referrals SET status = 'blocked', note = ?, order_id = ? WHERE id = ? AND status = 'pending'", note, order.id, ref.id), "block");
+    if ([order.buyer_phone, seller.phone].includes(ref.referrer_phone)) {
+      await block("The inviter was the buyer or the seller on this order.");
+      continue;
+    }
+    const won = await run(ctx.env, "UPDATE buyer_referrals SET status = 'rewarded', rewarded_at = ?, order_id = ? WHERE id = ? AND status = 'pending'", iso(ctx.now()), order.id, ref.id);
+    if (won.meta.changes !== 1) continue;
+    const count2 = Math.max(1, ctx.config.buyerReferrals.rewardDeals);
+    const expires = iso(addHours(ctx.now(), ctx.config.referrals.creditDays * 24));
+    for (let i = 0; i < count2; i++) {
+      await insert(ctx.env, "buyer_credits", { phone: ref.referrer_phone, referral_id: ref.id, expires_at: expires, created_at: iso(ctx.now()) });
+    }
+    await logEvent(ctx, order.id, "system", "buyer_referral_rewarded", { kind: ref.kind });
+    const code = await buyerCode(ctx, ref.referrer_phone);
+    const who = ref.kind === "seller" ? seller.business_name : firstName(order.buyer_name);
+    await ctx.notify.send({
+      event: "buyer_referral_rewarded",
+      phone: ref.referrer_phone,
+      sms: `TrustGap: ${who}, who joined with your invite, just completed their first protected deal. You've earned ${count2 === 1 ? "50% off the TrustGap fee on your next order" : `50% off the TrustGap fee on ${count2} orders`}. When you pay a TrustGap link, type your code ${code} in "Have a code?". Use it within ${ctx.config.referrals.creditDays} days.`
+    });
+    done.push(ref.id);
+  }
+  return done;
+}
+__name(rewardBuyerReferral, "rewardBuyerReferral");
+async function buyerInviteView(ctx, phone, name) {
+  const code = await buyerCode(ctx, phone, name);
+  const counts = await first(ctx.env, "SELECT COUNT(*) invited, SUM(status = 'rewarded') rewarded FROM buyer_referrals WHERE referrer_phone = ?", phone);
+  const soon = await first(ctx.env, `SELECT MIN(c.expires_at) at ${AVAILABLE}`, phone, iso(ctx.now()));
+  return {
+    code,
+    buyer_link: `${ctx.config.siteUrl}/?invite=${encodeURIComponent(code)}`,
+    seller_link: `${ctx.config.siteUrl}/seller/signup.html?ref=${encodeURIComponent(code)}`,
+    invited: counts.invited || 0,
+    rewarded: counts.rewarded || 0,
+    rewards: await rewardsLeft(ctx, phone),
+    next_expiry: soon?.at || null,
+    welcome_deals: ctx.config.referrals.welcomeDeals,
+    credit_days: ctx.config.referrals.creditDays
+  };
+}
+__name(buyerInviteView, "buyerInviteView");
+var topBuyerInviters = /* @__PURE__ */ __name((ctx, limit2 = 10) => all(ctx.env, `SELECT r.referrer_phone phone, MAX(b.name) name, b.code,
+    COUNT(r.id) invited, SUM(r.status = 'rewarded') active, SUM(r.status = 'blocked') blocked
+  FROM buyer_referrals r LEFT JOIN buyer_codes b ON b.phone = r.referrer_phone
+  GROUP BY r.referrer_phone ORDER BY active DESC, invited DESC LIMIT ?`, limit2), "topBuyerInviters");
+
+// src/core/referrals.js
 var FREE_DEAL_CODE = "FREE-DEAL";
 var ACTIVE = "('expired', 'cancelled', 'replaced')";
 async function refCode(ctx, seller) {
@@ -3805,7 +4006,8 @@ __name(grant, "grant");
 async function recordReferral(ctx, newSellerId, code) {
   if (!ctx.config.referrals.on || !code) return null;
   const referrer = await findReferrer(ctx, code);
-  if (!referrer || referrer.id === newSellerId) return null;
+  if (!referrer) return recordSellerFromBuyer(ctx, newSellerId, code, grant);
+  if (referrer.id === newSellerId) return null;
   if (await first(ctx.env, "SELECT id FROM referrals WHERE referred_id = ?", newSellerId)) return null;
   const id = await insert(ctx.env, "referrals", { referrer_id: referrer.id, referred_id: newSellerId, status: "pending", created_at: iso(ctx.now()) });
   await run(ctx.env, "UPDATE sellers SET referred_by = ? WHERE id = ?", referrer.id, newSellerId);
@@ -3843,9 +4045,6 @@ async function rewardReferral(ctx, order) {
   if (samePerson) return block("Same bank account or identity as the inviter.");
   if ([referrer.phone, referred.phone].includes(order.buyer_phone)) return block("The buyer was the inviter or the seller.");
   if (referrer.suspended_at) return block("The inviter is suspended.");
-  const month = iso(addHours(ctx.now(), -30 * 24));
-  const recent = await first(ctx.env, "SELECT COUNT(*) n FROM referrals WHERE referrer_id = ? AND status = 'rewarded' AND rewarded_at > ?", referrer.id, month);
-  if (recent.n >= cfg.monthlyCap) return block(`The inviter already had ${cfg.monthlyCap} rewards in the last 30 days.`);
   const won = await run(ctx.env, "UPDATE referrals SET status = 'rewarded', rewarded_at = ?, order_id = ? WHERE id = ? AND status = 'pending'", iso(ctx.now()), order.id, ref.id);
   if (won.meta.changes !== 1) return null;
   await grant(ctx, referrer.id, cfg.rewardDeals, "referral", ref.id);
@@ -3900,8 +4099,8 @@ function nairaToKobo(input) {
 }
 __name(nairaToKobo, "nairaToKobo");
 function formatNaira(kobo) {
-  const naira2 = kobo / 100;
-  return "\u20A6" + naira2.toLocaleString("en-NG", {
+  const naira3 = kobo / 100;
+  return "\u20A6" + naira3.toLocaleString("en-NG", {
     minimumFractionDigits: kobo % 100 ? 2 : 0,
     maximumFractionDigits: 2
   });
@@ -4175,6 +4374,7 @@ init_common();
 
 // src/core/badge.js
 init_common();
+var BADGE_MIN_ORDER_KOBO = 2e3 * 100;
 var BADGE_LEVELS = [
   { level: 1, name: "Verified seller", completed: 0 },
   { level: 2, name: "Trusted seller", completed: 5 },
@@ -4183,8 +4383,9 @@ var BADGE_LEVELS = [
 var cleanRecord = /* @__PURE__ */ __name((h) => h.decided_against * 20 <= h.completed, "cleanRecord");
 function badgeFor(config, seller, history) {
   const h = { completed: history?.completed || 0, decided_against: history?.decided_against || 0 };
+  const counted = history?.badge_orders ?? h.completed;
   if (!identityOk(config, seller) || seller.suspended_at) return { level: 0, name: null, verified_by: null, next: null };
-  const earned = BADGE_LEVELS.filter((l) => l.completed <= h.completed && (l.level === 1 || cleanRecord(h)));
+  const earned = BADGE_LEVELS.filter((l) => l.completed <= counted && (l.level === 1 || cleanRecord(h)));
   const now = earned[earned.length - 1];
   const nextLevel = BADGE_LEVELS.find((l) => l.level === now.level + 1);
   return {
@@ -4193,7 +4394,7 @@ function badgeFor(config, seller, history) {
     // What was checked: a registered business's CAC record, or a person's ID.
     verified_by: seller.seller_type === "business" && seller.verified_business_name ? "business" : "id",
     verified_business_name: seller.seller_type === "business" ? seller.verified_business_name || null : null,
-    next: nextLevel ? { name: nextLevel.name, completed_target: nextLevel.completed, completed_needed: Math.max(0, nextLevel.completed - h.completed), record_ok: cleanRecord(h) } : null
+    next: nextLevel ? { name: nextLevel.name, completed_target: nextLevel.completed, completed_needed: Math.max(0, nextLevel.completed - counted), record_ok: cleanRecord(h) } : null
   };
 }
 __name(badgeFor, "badgeFor");
@@ -4203,7 +4404,7 @@ init_db();
 
 // src/lib/photo-store.js
 init_db();
-var PHOTO_TABLES = ["deal_photos", "dispute_photos", "template_photos", "seller_photos"];
+var PHOTO_TABLES = ["deal_photos", "dispute_photos", "dispatch_photos", "template_photos", "seller_photos"];
 var key = /* @__PURE__ */ __name((sha256) => `photos/${sha256}`, "key");
 var BATCH = 10;
 async function photoBytes(env, row) {
@@ -4793,11 +4994,19 @@ init_common();
 init_db();
 init_crypto();
 init_common();
-var AUDIENCES = { sellers: "Sellers", buyers: "Buyers", subscribers: "Newsletter subscribers", team: "Team members" };
+var AUDIENCES = {
+  sellers: "Sellers",
+  buyers: "Buyers",
+  subscribers: "Newsletter subscribers",
+  team: "Team members",
+  ea_sellers: "Early-access list: sellers (and \u201Cboth\u201D)",
+  ea_buyers: "Early-access list: buyers (and everyone else)"
+};
+var EA_SELLER_ROLES = ["seller", "both"];
 var CHANNELS = { banner: "Banner on their page", sms: "SMS", email: "Email" };
 var PAID = "('awaiting_payment', 'cancelled')";
 var SMS_PAGE = 160;
-var firstName = /* @__PURE__ */ __name((full) => String(full || "").trim().split(/\s+/)[0] || "", "firstName");
+var firstName2 = /* @__PURE__ */ __name((full) => String(full || "").trim().split(/\s+/)[0] || "", "firstName");
 function personalise(text, person = {}) {
   if (!text) return text;
   const first2 = person.first_name || "there";
@@ -4819,7 +5028,8 @@ async function readOptOut(ctx, token) {
 }
 __name(readOptOut, "readOptOut");
 async function optOut(ctx, who) {
-  const id = Number(who.slice(1));
+  let id = Number(who.slice(1));
+  if (who[0] === "e") id = (await first(ctx.env, "SELECT merged_into FROM early_access WHERE id = ?", id))?.merged_into || id;
   let phone = null, email = null, kind = "buyer";
   if (who[0] === "l") {
     const n = await first(ctx.env, "SELECT phone, email FROM newsletter_subscribers WHERE id = ?", id);
@@ -4858,24 +5068,36 @@ async function people(ctx, { kind, audiences }) {
   if (audiences.includes("sellers")) {
     for (const s of await all(ctx.env, `SELECT id, phone, email, full_name, business_name FROM sellers WHERE phone_verified_at IS NOT NULL
         ${marketing ? "AND marketing_opt_in_at IS NOT NULL AND suspended_at IS NULL" : ""}`)) {
-      out.push({ who: `s${s.id}`, audience: "sellers", phone: s.phone, email: s.email, first_name: firstName(s.full_name), business_name: s.business_name });
+      out.push({ who: `s${s.id}`, audience: "sellers", phone: s.phone, email: s.email, first_name: firstName2(s.full_name), business_name: s.business_name });
     }
   }
   if (audiences.includes("buyers")) {
     for (const o of await all(ctx.env, `SELECT id, buyer_phone, buyer_email, buyer_name, buyer_marketing_opt_in_at FROM orders
         WHERE id IN (SELECT MAX(id) FROM orders WHERE status NOT IN ${PAID} GROUP BY buyer_phone)`)) {
       if (marketing && !o.buyer_marketing_opt_in_at) continue;
-      out.push({ who: `b${o.id}`, audience: "buyers", phone: o.buyer_phone, email: o.buyer_email, first_name: firstName(o.buyer_name) });
+      out.push({ who: `b${o.id}`, audience: "buyers", phone: o.buyer_phone, email: o.buyer_email, first_name: firstName2(o.buyer_name) });
     }
   }
   if (audiences.includes("subscribers")) {
     for (const n of await all(ctx.env, "SELECT id, phone, email, name FROM newsletter_subscribers WHERE unsubscribed_at IS NULL")) {
-      out.push({ who: `l${n.id}`, audience: "subscribers", phone: n.phone, email: n.email, first_name: firstName(n.name) });
+      out.push({ who: `l${n.id}`, audience: "subscribers", phone: n.phone, email: n.email, first_name: firstName2(n.name) });
+    }
+  }
+  if (audiences.includes("ea_sellers") || audiences.includes("ea_buyers")) {
+    const rows = await all(ctx.env, `SELECT a.id, a.phone, a.email, a.name, a.role FROM early_access a
+        WHERE a.merged_into IS NULL AND a.unsubscribed_at IS NULL AND a.verified_at IS NULL
+        AND NOT EXISTS (SELECT 1 FROM sellers s WHERE s.phone_verified_at IS NOT NULL AND (s.phone = a.phone OR (a.email IS NOT NULL AND LOWER(s.email) = LOWER(a.email))))
+        AND NOT EXISTS (SELECT 1 FROM orders o WHERE o.paid_at IS NOT NULL AND (o.buyer_phone = a.phone OR (a.email IS NOT NULL AND LOWER(o.buyer_email) = LOWER(a.email))))
+        ORDER BY a.id`);
+    for (const m of rows) {
+      const audience = EA_SELLER_ROLES.includes(m.role) ? "ea_sellers" : "ea_buyers";
+      if (!audiences.includes(audience)) continue;
+      out.push({ who: `e${m.id}`, audience, phone: m.phone, email: m.email, first_name: firstName2(m.name) });
     }
   }
   if (audiences.includes("team") && !marketing) {
     for (const t of await all(ctx.env, "SELECT id, phone, email, name FROM staff WHERE disabled_at IS NULL")) {
-      out.push({ who: `t${t.id}`, audience: "team", phone: t.phone, email: t.email, first_name: firstName(t.name) });
+      out.push({ who: `t${t.id}`, audience: "team", phone: t.phone, email: t.email, first_name: firstName2(t.name) });
     }
   }
   const seen = /* @__PURE__ */ new Set();
@@ -4893,6 +5115,9 @@ function readInput(input) {
   if (!audiences.length) throw new UserError(kind === "marketing" ? "Choose sellers and/or buyers (offers are never sent to the team)." : "Choose who it\u2019s for.");
   const channels = parseList(input.channels, CHANNELS);
   if (!channels.length) throw new UserError("Choose at least one way to send it.");
+  if (audiences.every((x) => x.startsWith("ea_")) && !channels.some((c) => c !== "banner")) {
+    throw new UserError("People on the early-access list have no TrustGap page to show a banner on yet. Choose SMS and/or email.");
+  }
   const title = requireLength(input.title, "Title", 3, 80);
   const body = requireLength(input.body, "Message", 5, 1e3);
   const sms = channels.includes("sms") ? requireLength(input.sms || `${title}. ${body}`, "SMS text", 5, 450) : null;
@@ -4904,13 +5129,13 @@ function readInput(input) {
 __name(readInput, "readInput");
 async function smsText(ctx, a, who, person = {}) {
   const text = `TrustGap: ${personalise(a.sms, person).replace(/^TrustGap:\s*/i, "")}`;
-  return a.kind === "marketing" && /^[sb]/.test(who) || /^l/.test(who) ? `${text} Stop: ${await optOutUrl(ctx, who)}` : text;
+  return a.kind === "marketing" && /^[sb]/.test(who) || /^[le]/.test(who) ? `${text} Stop: ${await optOutUrl(ctx, who)}` : text;
 }
 __name(smsText, "smsText");
 async function emailText(ctx, a, who, person = {}) {
   const lines = [personalise(a.body, person)];
   if (a.link) lines.push("", a.link);
-  if (a.kind === "marketing" && /^[sb]/.test(who) || /^l/.test(who)) lines.push("", `Don\u2019t want these? Stop them here: ${await optOutUrl(ctx, who)}`);
+  if (a.kind === "marketing" && /^[sb]/.test(who) || /^[le]/.test(who)) lines.push("", `Don\u2019t want these? Stop them here: ${await optOutUrl(ctx, who)}`);
   return lines.join("\n");
 }
 __name(emailText, "emailText");
@@ -4991,14 +5216,15 @@ async function testAnnouncement(ctx, input, who) {
   const email = a.channels.includes("email") ? str(input.test_email) || who.staff?.email || null : null;
   if (!phone && !email) throw new UserError("Type a phone number or email for the test.");
   const { normalisePhone: normalisePhone2 } = await Promise.resolve().then(() => (init_common(), common_exports));
-  const me = { first_name: firstName(who.staff?.name || ""), business_name: who.staff ? null : "Your business" };
+  const me = { first_name: firstName2(who.staff?.name || ""), business_name: who.staff ? null : "Your business" };
+  const sampleWho = a.audiences.some((x) => x.startsWith("ea_")) ? "e0" : a.kind === "marketing" ? "s0" : "t0";
   const id = await insert(ctx.env, "outbox", {
     event: "announcement_test",
     to_phone: phone ? normalisePhone2(phone) : null,
     to_email: email,
-    sms: phone ? await smsText(ctx, a, a.kind === "marketing" ? "s0" : "t0", me) : await emailText(ctx, a, "s0", me),
+    sms: phone ? await smsText(ctx, a, sampleWho, me) : await emailText(ctx, a, sampleWho, me),
     email_subject: email ? `[Test] ${personalise(a.title, me)}` : null,
-    email_body: email ? await emailText(ctx, a, a.kind === "marketing" ? "s0" : "t0", me) : null,
+    email_body: email ? await emailText(ctx, a, sampleWho, me) : null,
     sms_route: a.kind === "marketing" ? "bulk" : null,
     status: "pending",
     created_at: iso(ctx.now())
@@ -5009,9 +5235,11 @@ async function testAnnouncement(ctx, input, who) {
 }
 __name(testAnnouncement, "testAnnouncement");
 async function sendQueued(ctx, limit2 = ctx.config.announcePerRun) {
+  const stale = iso(new Date(ctx.now().getTime() - 15 * 6e4));
+  await run(ctx.env, "UPDATE outbox SET status = 'queued', claimed_at = NULL WHERE status = 'pending' AND claimed_at IS NOT NULL AND claimed_at < ?", stale);
   const ids = (await all(ctx.env, "SELECT id FROM outbox WHERE status = 'queued' ORDER BY id LIMIT ?", limit2)).map((r) => r.id);
   if (!ids.length) return 0;
-  await run(ctx.env, `UPDATE outbox SET status = 'pending' WHERE status = 'queued' AND id IN (${ids.map(() => "?").join(",")})`, ...ids);
+  await run(ctx.env, `UPDATE outbox SET status = 'pending', claimed_at = ? WHERE status = 'queued' AND id IN (${ids.map(() => "?").join(",")})`, iso(ctx.now()), ...ids);
   for (const id of ids) {
     try {
       await deliver(ctx, id);
@@ -5147,7 +5375,7 @@ async function createRequest(ctx, input) {
 }
 __name(createRequest, "createRequest");
 async function tellSeller(ctx, seller, { itemTitle, agreedPrice, buyerName, link }) {
-  const text = `${firstName(buyerName) || "A buyer"} wants to buy ${itemTitle} for ${formatNaira(agreedPrice)} and has verified their identity. Fill in the item's photos and details within 3 days`;
+  const text = `${firstName2(buyerName) || "A buyer"} wants to buy ${itemTitle} for ${formatNaira(agreedPrice)} and has verified their identity. Fill in the item's photos and details within 3 days`;
   await ctx.notify.send({
     event: "request_for_seller",
     phone: seller.phone,
@@ -5214,7 +5442,7 @@ async function publicRequestView(ctx, token) {
     item_title: r.item_title,
     agreed_price: r.agreed_price,
     note: r.note,
-    buyer_first_name: firstName(r.buyer_name),
+    buyer_first_name: firstName2(r.buyer_name),
     buyer_verified: Boolean(r.buyer_party_id),
     delivery_state: r.delivery_state,
     expires_at: r.expires_at,
@@ -5242,7 +5470,7 @@ var requestFormView = /* @__PURE__ */ __name((r) => ({
   item_title: r.item_title,
   agreed_price: r.agreed_price,
   note: r.note,
-  buyer_first_name: firstName(r.buyer_name),
+  buyer_first_name: firstName2(r.buyer_name),
   buyer_verified: Boolean(r.buyer_party_id),
   delivery_address: r.delivery_address,
   delivery_landmark: r.delivery_landmark,
@@ -5266,7 +5494,7 @@ async function notifyBuyerDealReady(ctx, requestId, deal, { revised = false } = 
 __name(notifyBuyerDealReady, "notifyBuyerDealReady");
 async function requestSummary(ctx, requestId) {
   const r = await first(ctx.env, "SELECT * FROM deal_requests WHERE id = ?", requestId);
-  return r ? { agreed_price: r.agreed_price, item_title: r.item_title, buyer_first_name: firstName(r.buyer_name) } : null;
+  return r ? { agreed_price: r.agreed_price, item_title: r.item_title, buyer_first_name: firstName2(r.buyer_name) } : null;
 }
 __name(requestSummary, "requestSummary");
 async function requestForPayment(ctx, deal, key2) {
@@ -5548,6 +5776,18 @@ async function sellerHistoryFor(ctx, seller) {
     links_created: await n("SELECT COUNT(*) n FROM deals WHERE seller_id = ?"),
     paid_orders: await n("SELECT COUNT(*) n FROM orders WHERE seller_id = ? AND paid_at IS NOT NULL AND status != 'duplicate_refunded'"),
     completed: await n("SELECT COUNT(*) n FROM orders WHERE seller_id = ? AND status = 'completed'"),
+    // What the badge counts: completed orders of at least BADGE_MIN_ORDER_KOBO, each buyer once (by
+    // their verified identity where there is one, else their phone), never the seller buying from
+    // themselves. So friends trading cheap items back and forth can't make a seller look trusted.
+    badge_orders: (await first(
+      ctx.env,
+      `SELECT COUNT(DISTINCT COALESCE(buyer_party_id, buyer_phone)) n FROM orders
+      WHERE seller_id = ? AND status = 'completed' AND amount >= ? AND buyer_phone != ? AND (buyer_party_id IS NULL OR buyer_party_id != ?)`,
+      seller.id,
+      BADGE_MIN_ORDER_KOBO,
+      seller.phone || "",
+      seller.escrow_party_id || ""
+    )).n,
     disputes: await n("SELECT COUNT(*) n FROM disputes d JOIN orders o ON o.id = d.order_id WHERE o.seller_id = ?"),
     decided_against: await n("SELECT COUNT(*) n FROM disputes d JOIN orders o ON o.id = d.order_id WHERE o.seller_id = ? AND d.fault = 'seller'"),
     // A TrustGap Ambassador: brought in enough sellers who completed protected deals.
@@ -5777,6 +6017,45 @@ async function setBuyerPhotoOk(ctx, seller, input) {
   return { on: ctx.config.buyerReceipts, ok };
 }
 __name(setBuyerPhotoOk, "setBuyerPhotoOk");
+
+// src/lib/human.js
+init_http();
+init_crypto();
+var SITEVERIFY = "https://challenges.cloudflare.com/turnstile/v0/siteverify";
+var PASS_MINUTES = 30;
+var humanCheckOn = /* @__PURE__ */ __name((ctx) => Boolean(ctx.config?.turnstile?.secret && ctx.config.turnstile.siteKey), "humanCheckOn");
+var refused = /* @__PURE__ */ __name(() => Object.assign(
+  new UserError("Please complete the security check (\u201CVerify you are human\u201D) and try again.", 403),
+  { code: "human_check" }
+), "refused");
+async function requireHuman(ctx, request, body) {
+  if (!humanCheckOn(ctx)) return;
+  const token = String(body?.human_token || "");
+  if (!token || token.length > 2048) throw refused();
+  const form = new FormData();
+  form.append("secret", ctx.config.turnstile.secret);
+  form.append("response", token);
+  const ip = request.headers.get("CF-Connecting-IP");
+  if (ip) form.append("remoteip", ip);
+  let data;
+  try {
+    const res = await globalThis.fetch(SITEVERIFY, { method: "POST", body: form });
+    if (res.status >= 500) throw new Error(`siteverify ${res.status}`);
+    data = await res.json();
+  } catch (err) {
+    console.error("[turnstile] siteverify failed, allowing the request", err);
+    return;
+  }
+  if (!data?.success) throw refused();
+}
+__name(requireHuman, "requireHuman");
+async function requireHumanForChat(ctx, request, body) {
+  if (!humanCheckOn(ctx)) return null;
+  if (body?.human_pass && await verifyLink(ctx.config.turnstile.secret, String(body.human_pass), ctx.now()) === "assistant") return null;
+  await requireHuman(ctx, request, body);
+  return signLink(ctx.config.turnstile.secret, "assistant", new Date(ctx.now().getTime() + PASS_MINUTES * 6e4));
+}
+__name(requireHumanForChat, "requireHumanForChat");
 
 // src/core/checkstats.js
 init_db();
@@ -6064,6 +6343,30 @@ CREATE UNIQUE INDEX IF NOT EXISTS newsletter_email ON newsletter_subscribers(ema
   {
     "name": "0044_requests_to_a_seller.sql",
     "sql": "-- A buyer request started from a seller's trust profile goes to that seller only: TrustGap tells them\n-- directly, and no other seller can fill it in.\nALTER TABLE deal_requests ADD COLUMN for_seller_id INTEGER;\n"
+  },
+  {
+    "name": "0045_seller_devices.sql",
+    "sql": "-- The phones and browsers a seller has logged in on (a random ID the website keeps, stored hashed), so\n-- TrustGap can tell them when someone logs in on a new one.\nCREATE TABLE IF NOT EXISTS seller_devices (\n  id INTEGER PRIMARY KEY,\n  seller_id INTEGER NOT NULL,\n  device_hash TEXT NOT NULL,\n  label TEXT,\n  first_seen_at TEXT NOT NULL,\n  last_seen_at TEXT NOT NULL\n);\nCREATE UNIQUE INDEX IF NOT EXISTS seller_devices_unique ON seller_devices (seller_id, device_hash);\n"
+  },
+  {
+    "name": "0046_dispatch_photos_and_decision_log.sql",
+    "sql": "-- Photos the seller takes of the item and its packaging before the courier is booked: what actually\n-- went into the box, to compare with the listing photos and with any problem the buyer reports.\n-- Private evidence, served like dispute photos (signed links that expire).\nCREATE TABLE IF NOT EXISTS dispatch_photos (\n  id INTEGER PRIMARY KEY,\n  order_id INTEGER NOT NULL REFERENCES orders(id),\n  position INTEGER NOT NULL,\n  mime TEXT NOT NULL,\n  data BLOB NOT NULL,\n  sha256 TEXT NOT NULL,\n  bytes INTEGER NOT NULL,\n  source TEXT,\n  stamp_code TEXT,\n  captured_at TEXT,\n  phash TEXT,\n  flags TEXT,\n  in_r2 INTEGER NOT NULL DEFAULT 0,\n  created_at TEXT NOT NULL,\n  UNIQUE (order_id, position)\n);\n-- The decision log: why each dispute was decided the way it was, as fixed fields, so patterns can be\n-- found and repeated decisions turned into rules later.\n--   finding      what the evidence showed (a code from FINDINGS in core/common.js)\n--   automatable  1 if the decider thinks a rule could have made this call, 0 if it needed judgement\nALTER TABLE disputes ADD COLUMN finding TEXT;\nALTER TABLE disputes ADD COLUMN automatable INTEGER;\n"
+  },
+  {
+    "name": "0047_early_access_sheet_row.sql",
+    "sql": "-- When this member's row went to the Early access tab of the leads sheet (through Make), so a second\n-- early-access form from the same person doesn't add a second row. Members from before this change are\n-- taken as already sent.\nALTER TABLE early_access ADD COLUMN sheet_sent_at TEXT;\nUPDATE early_access SET sheet_sent_at = created_at WHERE sheet_sent_at IS NULL;\n"
+  },
+  {
+    "name": "0048_early_access_merge_and_sequence.sql",
+    "sql": "-- Merging two early-access entries for one person (a WhatsApp number in one form, only an email in\n-- another): the second entry is kept, emptied, pointing at the first, so its invite code still works.\nALTER TABLE early_access ADD COLUMN merged_into INTEGER REFERENCES early_access(id);\nALTER TABLE early_access ADD COLUMN merged_at TEXT;\n-- The early-access email sequence, stopped for one person by the team.\nALTER TABLE early_access ADD COLUMN sequence_stopped_at TEXT;\nALTER TABLE early_access ADD COLUMN sequence_stopped_by TEXT;\n\n-- The emails the admin writes for the sequence, in order. Each goes `wait_days` after the previous\n-- sequence email (the first: after joining), to members whose role matches `audience`.\nCREATE TABLE IF NOT EXISTS ea_sequence_steps (\n  id INTEGER PRIMARY KEY,\n  position INTEGER NOT NULL,\n  subject TEXT NOT NULL,\n  body TEXT NOT NULL,\n  wait_days INTEGER NOT NULL,\n  audience TEXT NOT NULL DEFAULT 'all', -- all | seller | buyer\n  active INTEGER NOT NULL DEFAULT 0,\n  created_at TEXT NOT NULL,\n  updated_at TEXT NOT NULL,\n  updated_by TEXT\n);\n-- Which member got which step, so nobody gets the same email twice.\nCREATE TABLE IF NOT EXISTS ea_sequence_sends (\n  id INTEGER PRIMARY KEY,\n  step_id INTEGER NOT NULL,\n  member_id INTEGER NOT NULL,\n  outbox_id INTEGER,\n  sent_at TEXT NOT NULL,\n  UNIQUE (step_id, member_id)\n);\nCREATE INDEX IF NOT EXISTS ea_sequence_sends_member ON ea_sequence_sends(member_id, sent_at);\nCREATE INDEX IF NOT EXISTS ea_sequence_sends_sent ON ea_sequence_sends(sent_at);\n"
+  },
+  {
+    "name": "0049_outbox_claimed_at.sql",
+    "sql": "-- When the timer picked a queued announcement or sequence message up to send it. A row still waiting\n-- (status 'pending') long after that was cut off before it was sent (e.g. the run hit a Cloudflare\n-- limit), so it goes back in the queue.\nALTER TABLE outbox ADD COLUMN claimed_at TEXT;\nCREATE INDEX IF NOT EXISTS outbox_status ON outbox(status, id);\n"
+  },
+  {
+    "name": "0050_buyer_referrals.sql",
+    "sql": "-- Buyer referrals (core/buyer-referrals.js): a buyer's personal invite code, who they invited (a buyer\n-- or a seller), and the rewards they earned (50% off their share of the TrustGap fee on one order).\nCREATE TABLE IF NOT EXISTS buyer_codes (\n  phone TEXT PRIMARY KEY,\n  code TEXT NOT NULL UNIQUE,\n  name TEXT,\n  created_at TEXT NOT NULL\n);\nCREATE TABLE IF NOT EXISTS buyer_referrals (\n  id INTEGER PRIMARY KEY,\n  referrer_phone TEXT NOT NULL,\n  kind TEXT NOT NULL,\n  referred_phone TEXT,\n  referred_seller_id INTEGER,\n  status TEXT NOT NULL DEFAULT 'pending',\n  order_id INTEGER,\n  note TEXT,\n  rewarded_at TEXT,\n  created_at TEXT NOT NULL\n);\nCREATE UNIQUE INDEX IF NOT EXISTS buyer_referrals_buyer ON buyer_referrals(referred_phone) WHERE referred_phone IS NOT NULL;\nCREATE UNIQUE INDEX IF NOT EXISTS buyer_referrals_seller ON buyer_referrals(referred_seller_id) WHERE referred_seller_id IS NOT NULL;\nCREATE INDEX IF NOT EXISTS buyer_referrals_referrer ON buyer_referrals(referrer_phone);\nCREATE TABLE IF NOT EXISTS buyer_credits (\n  id INTEGER PRIMARY KEY,\n  phone TEXT NOT NULL,\n  referral_id INTEGER,\n  used_order_id INTEGER,\n  expires_at TEXT NOT NULL,\n  created_at TEXT NOT NULL\n);\nCREATE INDEX IF NOT EXISTS buyer_credits_phone ON buyer_credits(phone, expires_at);\n"
   }
 ];
 
@@ -6117,6 +6420,20 @@ init_crypto();
 // src/core/sellers.js
 init_db();
 init_crypto();
+
+// src/lib/official.js
+var LEET = { 0: "o", 1: "i", 3: "e", 4: "a", 5: "s", 7: "t", 9: "g", "@": "a", $: "s" };
+var CYRILLIC = { \u0430: "a", \u0435: "e", \u043E: "o", \u0440: "p", \u0441: "c", \u0443: "y", \u0445: "x", \u0442: "t", \u0433: "r", \u0455: "s", \u0456: "i", \u0458: "j" };
+var fold = /* @__PURE__ */ __name((s) => String(s || "").toLowerCase().normalize("NFKD").replace(/[̀-ͯ]/g, "").replace(/[0-9@$]/g, (c) => LEET[c] || c).replace(/./g, (c) => CYRILLIC[c] || c), "fold");
+var STAFF_WORDS = /\b(support|customer\s*(care|service|desk)|help\s*desk|helpline|admin|administrator|verification|refunds?\s*(desk|team|unit)|payment\s*(desk|team|unit))\b/;
+function looksOfficial(name) {
+  const f = fold(name);
+  const letters = f.replace(/[^a-z]/g, "");
+  return letters.includes("trustgap") || letters.includes("trustgapp") || STAFF_WORDS.test(f.replace(/[^a-z\s]/g, " ").replace(/\s+/g, " "));
+}
+__name(looksOfficial, "looksOfficial");
+
+// src/core/sellers.js
 init_common();
 
 // src/core/early-access.js
@@ -6173,8 +6490,8 @@ ${emailHeader(site, "Payment secured")}
 }
 __name(layout, "layout");
 var storyHtml = /* @__PURE__ */ __name(() => STORY.map((s) => p(esc2(s))).join(""), "storyHtml");
-function sellerWelcomeEmail(ctx, { firstName: firstName3, businessName }) {
-  const site = ctx.config.siteUrl, first2 = firstName3 || "there";
+function sellerWelcomeEmail(ctx, { firstName: firstName4, businessName }) {
+  const site = ctx.config.siteUrl, first2 = firstName4 || "there";
   const subject = `Welcome to TrustGap, ${first2}: a note from our founder`;
   const benefits = [
     ["\u{1F91D}", "More buyers say yes", `Buyers don\u2019t have to \u201Cpay first and pray\u201D. Their money is held by TrustGap until they have the item, so they can buy from ${businessName || "you"} with confidence.`],
@@ -6220,8 +6537,8 @@ function sellerWelcomeEmail(ctx, { firstName: firstName3, businessName }) {
   return { subject, html: html2, text };
 }
 __name(sellerWelcomeEmail, "sellerWelcomeEmail");
-function newsletterWelcomeEmail(ctx, { firstName: firstName3, role, optOutUrl: optOutUrl2 }) {
-  const site = ctx.config.siteUrl, first2 = firstName3 || "there";
+function newsletterWelcomeEmail(ctx, { firstName: firstName4, role, optOutUrl: optOutUrl2 }) {
+  const site = ctx.config.siteUrl, first2 = firstName4 || "there";
   const subject = `You\u2019re in, ${first2}! Welcome to the TrustGap newsletter`;
   const forSeller = role === "seller" || role === "both", forBuyer = role === "buyer" || role === "both";
   const ctas = [
@@ -6259,8 +6576,8 @@ function newsletterWelcomeEmail(ctx, { firstName: firstName3, role, optOutUrl: o
   return { subject, html: html2, text };
 }
 __name(newsletterWelcomeEmail, "newsletterWelcomeEmail");
-function earlyAccessWelcomeEmail(ctx, { firstName: firstName3, role, code, inviteLink: inviteLink2, sellerCap, buyerCap, optOutUrl: optOutUrl2 }) {
-  const site = ctx.config.siteUrl, first2 = firstName3 || "there";
+function earlyAccessWelcomeEmail(ctx, { firstName: firstName4, role, code, inviteLink: inviteLink2, sellerCap, buyerCap, optOutUrl: optOutUrl2 }) {
+  const site = ctx.config.siteUrl, first2 = firstName4 || "there";
   const subject = `You\u2019re on the TrustGap early-access list, ${first2}`;
   const forSeller = role !== "buyer", forBuyer = role !== "seller";
   const rewards = [
@@ -6318,7 +6635,7 @@ var emailOf = /* @__PURE__ */ __name((v) => {
   const e = String(v || "").trim().toLowerCase();
   return /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(e) && e.length <= 200 ? e : null;
 }, "emailOf");
-var firstName2 = /* @__PURE__ */ __name((name) => String(name || "").trim().split(/\s+/)[0].slice(0, 30) || "A friend", "firstName");
+var firstName3 = /* @__PURE__ */ __name((name) => String(name || "").trim().split(/\s+/)[0].slice(0, 30) || "A friend", "firstName");
 var eaLink = /* @__PURE__ */ __name((ctx, code) => `${ctx.config.siteUrl}/early-access.html?ref=${encodeURIComponent(code)}`, "eaLink");
 async function newCode2(ctx, name) {
   const base = String(name || "").toUpperCase().replace(/[^A-Z]/g, "").slice(0, 5) || "TG";
@@ -6329,52 +6646,70 @@ async function newCode2(ctx, name) {
   throw new Error("Could not create an invite code.");
 }
 __name(newCode2, "newCode");
+async function memberByCode(ctx, code) {
+  let row = await first(ctx.env, "SELECT * FROM early_access WHERE code = ?", String(code || "").trim().toUpperCase().slice(0, 20));
+  for (let i = 0; row?.merged_into && i < 5; i++) row = await first(ctx.env, "SELECT * FROM early_access WHERE id = ?", row.merged_into);
+  return row || null;
+}
+__name(memberByCode, "memberByCode");
 var findByContact = /* @__PURE__ */ __name(async (ctx, phone, email) => phone && await first(ctx.env, "SELECT * FROM early_access WHERE phone = ?", phone) || email && await first(ctx.env, "SELECT * FROM early_access WHERE email = ?", email) || null, "findByContact");
 async function joinEarlyAccess(ctx, fields) {
   const phone = phoneOf(fields.phone);
   const email = emailOf(fields.email);
   if (!phone && !email) return null;
-  let row = await findByContact(ctx, phone, email);
-  if (row && !row.email && email && !await first(ctx.env, "SELECT id FROM early_access WHERE email = ?", email)) {
-    await run(ctx.env, "UPDATE early_access SET email = ? WHERE id = ? AND email IS NULL", email, row.id);
-    row = { ...row, email };
-    await sendWelcome(ctx, row);
-  }
-  if (!row) {
-    const inviter = fields.ref ? await first(ctx.env, "SELECT * FROM early_access WHERE code = ?", String(fields.ref).trim().toUpperCase().slice(0, 20)) : null;
-    const code = await newCode2(ctx, fields.name);
-    try {
-      await insert(ctx.env, "early_access", {
-        code,
-        name: String(fields.name || "").trim().slice(0, 60) || null,
-        role: String(fields.role || "").slice(0, 20) || null,
-        phone,
-        email,
-        referred_by: inviter?.id ?? null,
-        created_at: iso(ctx.now())
-      });
-    } catch (err) {
-      if (!/UNIQUE/i.test(String(err.message))) throw err;
+  const knownPhone = phoneOf(fields.known_phone);
+  const knownEmail = emailOf(fields.known_email);
+  let row = await findByContact(ctx, phone, email) || await findByContact(ctx, knownPhone, knownEmail);
+  let added = false;
+  if (row) {
+    if (!row.email && email && !await first(ctx.env, "SELECT id FROM early_access WHERE email = ?", email)) {
+      await run(ctx.env, "UPDATE early_access SET email = ? WHERE id = ? AND email IS NULL", email, row.id);
+      row = { ...row, email };
+      added = true;
+      await sendWelcome(ctx, row);
     }
-    row = await findByContact(ctx, phone, email);
-    if (row.email && row.code === code) await sendWelcome(ctx, row);
-    if (phone && await isRealUser(ctx, phone)) await verifyMember(ctx, phone);
+    if (!row.phone && phone && !await first(ctx.env, "SELECT id FROM early_access WHERE phone = ?", phone)) {
+      await run(ctx.env, "UPDATE early_access SET phone = ? WHERE id = ? AND phone IS NULL", phone, row.id);
+      row = { ...row, phone };
+      added = true;
+      if (await isRealUser(ctx, phone)) await verifyMember(ctx, phone);
+    }
+    return { id: row.id, code: row.code, link: eaLink(ctx, row.code), isNew: false, added, sheetSent: Boolean(row.sheet_sent_at) };
   }
-  return { code: row.code, link: eaLink(ctx, row.code) };
+  const inviter = fields.ref ? await memberByCode(ctx, fields.ref) : null;
+  const code = await newCode2(ctx, fields.name);
+  try {
+    await insert(ctx.env, "early_access", {
+      code,
+      name: String(fields.name || "").trim().slice(0, 60) || null,
+      role: String(fields.role || "").slice(0, 20) || null,
+      phone,
+      email,
+      referred_by: inviter?.id ?? null,
+      created_at: iso(ctx.now())
+    });
+  } catch (err) {
+    if (!/UNIQUE/i.test(String(err.message))) throw err;
+  }
+  row = await findByContact(ctx, phone, email);
+  const isNew = row.code === code;
+  if (row.email && isNew) await sendWelcome(ctx, row);
+  if (phone && isNew && await isRealUser(ctx, phone)) await verifyMember(ctx, phone);
+  return { id: row.id, code: row.code, link: eaLink(ctx, row.code), isNew, added: false, sheetSent: Boolean(row.sheet_sent_at) };
 }
 __name(joinEarlyAccess, "joinEarlyAccess");
 var isRealUser = /* @__PURE__ */ __name(async (ctx, phone) => Boolean(await first(ctx.env, "SELECT id FROM sellers WHERE phone = ? AND phone_verified_at IS NOT NULL", phone)) || Boolean(await first(ctx.env, "SELECT id FROM orders WHERE buyer_phone = ? AND paid_at IS NOT NULL", phone)), "isRealUser");
-var verifiedInvites = /* @__PURE__ */ __name(async (ctx, id) => (await first(ctx.env, "SELECT COUNT(*) n FROM early_access WHERE referred_by = ? AND verified_at IS NOT NULL", id)).n, "verifiedInvites");
+var verifiedInvites = /* @__PURE__ */ __name(async (ctx, id) => (await first(ctx.env, "SELECT COUNT(*) n FROM early_access WHERE referred_by = ? AND verified_at IS NOT NULL AND merged_into IS NULL", id)).n, "verifiedInvites");
 async function inviteInfo(ctx, code) {
-  const row = await first(ctx.env, "SELECT * FROM early_access WHERE code = ?", String(code || "").trim().toUpperCase().slice(0, 20));
+  const row = await memberByCode(ctx, code);
   if (!row) return { valid: false };
-  const joined = (await first(ctx.env, "SELECT COUNT(*) n FROM early_access WHERE referred_by = ?", row.id)).n;
+  const joined = (await first(ctx.env, "SELECT COUNT(*) n FROM early_access WHERE referred_by = ? AND merged_into IS NULL", row.id)).n;
   const verified = await verifiedInvites(ctx, row.id);
   const cfg = ctx.config.earlyAccess;
   return {
     valid: true,
     code: row.code,
-    inviter: firstName2(row.name),
+    inviter: firstName3(row.name),
     link: eaLink(ctx, row.code),
     joined,
     verified,
@@ -6419,7 +6754,7 @@ async function buyerCodeUses(ctx, phone) {
 __name(buyerCodeUses, "buyerCodeUses");
 async function sendWelcome(ctx, row) {
   const mail = earlyAccessWelcomeEmail(ctx, {
-    firstName: firstName2(row.name) === "A friend" ? "" : firstName2(row.name),
+    firstName: firstName3(row.name) === "A friend" ? "" : firstName3(row.name),
     role: row.role || "both",
     code: row.code,
     inviteLink: eaLink(ctx, row.code),
@@ -6451,9 +6786,140 @@ __name(grantAccess, "grantAccess");
 var topEarlyInviters = /* @__PURE__ */ __name((ctx, limit2 = 10) => all(
   ctx.env,
   `SELECT a.name, a.role, a.code, a.phone, a.email, COUNT(b.id) joined, SUM(CASE WHEN b.verified_at IS NOT NULL THEN 1 ELSE 0 END) verified
-   FROM early_access a JOIN early_access b ON b.referred_by = a.id GROUP BY a.id ORDER BY joined DESC, verified DESC LIMIT ?`,
+   FROM early_access a JOIN early_access b ON b.referred_by = a.id AND b.merged_into IS NULL WHERE a.merged_into IS NULL GROUP BY a.id ORDER BY joined DESC, verified DESC LIMIT ?`,
   limit2
 ), "topEarlyInviters");
+async function mergeMembers(ctx, keepId, dropId) {
+  const keep = await first(ctx.env, "SELECT * FROM early_access WHERE id = ?", Number(keepId));
+  const drop = await first(ctx.env, "SELECT * FROM early_access WHERE id = ?", Number(dropId));
+  if (!keep || !drop || keep.merged_into || drop.merged_into) throw new UserError("One of these entries no longer exists. Refresh the page.", 404);
+  if (keep.id === drop.id) throw new UserError("Choose two different entries.");
+  if (keep.phone && drop.phone && keep.phone !== drop.phone) throw new UserError("These two have different phone numbers, so they may be two people. Not merged.");
+  if (keep.email && drop.email && keep.email !== drop.email) throw new UserError("These two have different email addresses, so they may be two people. Not merged.");
+  const earliest = /* @__PURE__ */ __name((a, b) => a && b ? a < b ? a : b : a || b || null, "earliest");
+  const role = keep.role && drop.role && keep.role !== drop.role ? "both" : keep.role || drop.role;
+  const merged = {
+    name: keep.name || drop.name,
+    role,
+    phone: keep.phone || drop.phone,
+    email: keep.email || drop.email,
+    referred_by: keep.referred_by ?? (drop.referred_by !== keep.id ? drop.referred_by : null),
+    verified_at: earliest(keep.verified_at, drop.verified_at),
+    access_granted_at: keep.access_granted_at || drop.access_granted_at,
+    access_granted_by: keep.access_granted_by || drop.access_granted_by,
+    unsubscribed_at: earliest(keep.unsubscribed_at, drop.unsubscribed_at),
+    // an opt-out on either one stands
+    sequence_stopped_at: keep.sequence_stopped_at || drop.sequence_stopped_at,
+    sequence_stopped_by: keep.sequence_stopped_by || drop.sequence_stopped_by,
+    sheet_sent_at: earliest(keep.sheet_sent_at, drop.sheet_sent_at),
+    seller_rewards: Math.max(keep.seller_rewards || 0, drop.seller_rewards || 0),
+    created_at: earliest(keep.created_at, drop.created_at)
+  };
+  const now = iso(ctx.now());
+  const db = ctx.env.DB;
+  const res = await db.batch([
+    // Empty the second entry first: phone numbers are unique.
+    db.prepare("UPDATE early_access SET phone = NULL, email = NULL, merged_into = ?, merged_at = ? WHERE id = ? AND merged_into IS NULL").bind(keep.id, now, drop.id),
+    db.prepare(`UPDATE early_access SET ${Object.keys(merged).map((k) => `${k} = ?`).join(", ")} WHERE id = ? AND merged_into IS NULL`).bind(...Object.values(merged), keep.id),
+    db.prepare("UPDATE early_access SET referred_by = ? WHERE referred_by = ? AND id != ?").bind(keep.id, drop.id, keep.id),
+    db.prepare("UPDATE OR IGNORE ea_sequence_sends SET member_id = ? WHERE member_id = ?").bind(keep.id, drop.id)
+  ]);
+  if (!res[0].meta.changes) throw new UserError("These entries were just changed. Refresh the page.", 409);
+  if (merged.phone && !merged.verified_at && await isRealUser(ctx, merged.phone)) await verifyMember(ctx, merged.phone);
+  return { keep: { ...keep, ...merged }, drop, before: keep };
+}
+__name(mergeMembers, "mergeMembers");
+var ROLES = ["seller", "buyer", "both", "curious"];
+var yes2 = /* @__PURE__ */ __name((v) => /^\s*(yes|y|true|1)\b/i.test(String(v ?? "")), "yes");
+function lagosDate(v, now) {
+  const m = String(v || "").trim().match(/^(\d{4})-(\d{2})-(\d{2})[ T](\d{2}):(\d{2})/) || String(v || "").trim().match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (!m) return iso(now);
+  const d = new Date(Date.UTC(+m[1], +m[2] - 1, +m[3], (+m[4] || 0) - 1, +m[5] || 0));
+  return Number.isNaN(d.getTime()) || d > now ? iso(now) : iso(d);
+}
+__name(lagosDate, "lagosDate");
+var IMPORT_CHUNK = 25;
+async function importMembers(ctx, rows, { dryRun = false } = {}) {
+  if (!Array.isArray(rows) || !rows.length) throw new UserError("No rows to import.");
+  if (rows.length > IMPORT_CHUNK) throw new UserError(`Send up to ${IMPORT_CHUNK} rows at a time.`);
+  const now = ctx.now();
+  const out = { rows: rows.length, added: 0, updated: 0, already: 0, no_permission: 0, no_contact: 0, added_with_phone: 0 };
+  const list2 = await all(ctx.env, "SELECT id, code, role, phone, email, merged_into FROM early_access");
+  const byPhone = new Map(list2.filter((m) => m.phone).map((m) => [m.phone, m]));
+  const byEmail = new Map(list2.filter((m) => m.email).map((m) => [m.email, m]));
+  const byId = new Map(list2.map((m) => [m.id, m]));
+  const codes = new Set(list2.map((m) => m.code));
+  const stmts = [];
+  const pick3 = /* @__PURE__ */ __name((code, name) => {
+    if (/^[A-Z]{1,5}\d{3,5}$/.test(code) && !codes.has(code)) return code;
+    const base = String(name || "").toUpperCase().replace(/[^A-Z]/g, "").slice(0, 5) || "TG";
+    for (let i = 0; i < 20; i++) {
+      const c = `${base}${randomDigits(i < 10 ? 3 : 5)}`;
+      if (!codes.has(c)) return c;
+    }
+    throw new Error("Could not create an invite code.");
+  }, "pick");
+  for (const r of rows) {
+    if (!r || typeof r !== "object") {
+      out.no_contact++;
+      continue;
+    }
+    if (!yes2(r.early_access) && !yes2(r.consent)) {
+      out.no_permission++;
+      continue;
+    }
+    const phone = phoneOf(r.phone);
+    const email = emailOf(r.email);
+    if (!phone && !email) {
+      out.no_contact++;
+      continue;
+    }
+    const role = String(r.role || "").trim().toLowerCase();
+    let m = phone && byPhone.get(phone) || email && byEmail.get(email) || null;
+    for (let i = 0; m?.merged_into && i < 5; i++) m = byId.get(m.merged_into) || null;
+    if (m) {
+      let changed = false;
+      if (!m.email && email && !byEmail.has(email)) {
+        stmts.push(ctx.env.DB.prepare("UPDATE early_access SET email = ? WHERE id = ? AND email IS NULL").bind(email, m.id));
+        m.email = email;
+        byEmail.set(email, m);
+        changed = true;
+      }
+      if (!m.phone && phone && !byPhone.has(phone)) {
+        stmts.push(ctx.env.DB.prepare("UPDATE early_access SET phone = ? WHERE id = ? AND phone IS NULL").bind(phone, m.id));
+        m.phone = phone;
+        byPhone.set(phone, m);
+        changed = true;
+      }
+      if (!m.role && ROLES.includes(role)) {
+        stmts.push(ctx.env.DB.prepare("UPDATE early_access SET role = ? WHERE id = ? AND role IS NULL").bind(role, m.id));
+        m.role = role;
+      }
+      out[changed ? "updated" : "already"]++;
+      continue;
+    }
+    const code = pick3(String(r.invite_code || "").trim().toUpperCase(), r.name);
+    const row = {
+      code,
+      name: String(r.name || "").trim().slice(0, 60) || null,
+      role: ROLES.includes(role) ? role : null,
+      phone,
+      email: email && !byEmail.has(email) ? email : null,
+      created_at: lagosDate(r.submitted_at_lagos, now),
+      sheet_sent_at: iso(now)
+    };
+    stmts.push(ctx.env.DB.prepare(`INSERT OR IGNORE INTO early_access (code, name, role, phone, email, created_at, sheet_sent_at) VALUES (?, ?, ?, ?, ?, ?, ?)`).bind(row.code, row.name, row.role, row.phone, row.email, row.created_at, row.sheet_sent_at));
+    const added = { ...row, id: -stmts.length, merged_into: null };
+    codes.add(code);
+    if (phone) byPhone.set(phone, added);
+    if (row.email) byEmail.set(row.email, added);
+    out.added++;
+    if (phone) out.added_with_phone++;
+  }
+  if (!dryRun && stmts.length) await ctx.env.DB.batch(stmts);
+  return out;
+}
+__name(importMembers, "importMembers");
 
 // src/core/inbox.js
 init_db();
@@ -6461,7 +6927,7 @@ init_common();
 async function sellerInbox(ctx, seller) {
   const now = iso(ctx.now());
   const seen = seller.notifications_seen_at || "";
-  const me = { first_name: firstName(seller.full_name), business_name: seller.business_name };
+  const me = { first_name: firstName2(seller.full_name), business_name: seller.business_name };
   const personal = await all(ctx.env, "SELECT * FROM notifications WHERE seller_id = ? ORDER BY id DESC LIMIT 30", seller.id);
   const announced = await all(
     ctx.env,
@@ -6498,7 +6964,7 @@ async function markSeen(ctx, seller, upTo) {
 }
 __name(markSeen, "markSeen");
 async function welcomeSeller(ctx, sellerId, businessName, fullName = "") {
-  const first2 = firstName(fullName);
+  const first2 = firstName2(fullName);
   await insert(ctx.env, "notifications", {
     seller_id: sellerId,
     kind: "welcome",
@@ -6547,6 +7013,9 @@ async function signup(ctx, input) {
   const fullName = requireLength(input.full_name, "Full name", 3, 100);
   if (fullName.split(/\s+/).length < 2) throw new UserError("Enter your full name (first and last name), as on your bank account.");
   const businessName = requireLength(input.business_name, "Business name", 2, 80);
+  if (looksOfficial(businessName)) {
+    throw new UserError("Choose a business name that isn\u2019t TrustGap\u2019s and doesn\u2019t sound like TrustGap staff (for example \u201Csupport\u201D, \u201Ccustomer care\u201D or \u201Cadmin\u201D). Buyers see this name on your payment links.");
+  }
   const phone = normalisePhone(input.phone);
   const email = validEmail(input.email);
   const existing = await first(ctx.env, "SELECT * FROM sellers WHERE phone = ?", phone);
@@ -6584,10 +7053,11 @@ async function consumeCode(ctx, phone, code) {
     iso(ctx.now())
   );
   if (!row) throw new UserError("That code has expired. Request a new one.");
-  if (row.attempts >= otp.maxAttempts) throw new UserError("Too many wrong codes. Request a new one.");
+  const took = await run(ctx.env, "UPDATE otps SET attempts = attempts + 1 WHERE id = ? AND attempts < ?", row.id, otp.maxAttempts);
+  if (!took.meta?.changes) throw new UserError("Too many wrong codes. Request a new one.");
   if (!safeEqual(row.code_hash, await hmac(ctx.config.appSecret, `otp:${phone}:${code}`))) {
-    await run(ctx.env, "UPDATE otps SET attempts = attempts + 1 WHERE id = ?", row.id);
-    throw new UserError(`Wrong code. ${otp.maxAttempts - row.attempts - 1} attempt(s) left.`);
+    const used = (await first(ctx.env, "SELECT attempts FROM otps WHERE id = ?", row.id))?.attempts ?? otp.maxAttempts;
+    throw new UserError(`Wrong code. ${Math.max(0, otp.maxAttempts - used)} attempt(s) left.`);
   }
   const claimed = await run(ctx.env, "UPDATE otps SET consumed_at = ? WHERE id = ? AND consumed_at IS NULL", iso(ctx.now()), row.id);
   if (claimed.meta.changes !== 1) throw new UserError("That code was already used. Request a new one.");
@@ -6606,13 +7076,64 @@ async function verifyCode(ctx, input) {
       console.error("early-access verify", err.message);
     }
     if (seller.email) {
-      const mail = sellerWelcomeEmail(ctx, { firstName: firstName(seller.full_name), businessName: seller.business_name });
+      const mail = sellerWelcomeEmail(ctx, { firstName: firstName2(seller.full_name), businessName: seller.business_name });
       await ctx.notify.send({ event: "seller_welcome_email", email: seller.email, sms: mail.text, emailSubject: mail.subject, emailHtml: mail.html });
     }
   }
-  return { token: await createSession(ctx, { sellerId: seller.id }) };
+  const token = await createSession(ctx, { sellerId: seller.id });
+  try {
+    await noteDevice(ctx, seller, input.device, input.user_agent);
+  } catch (err) {
+    console.error("device note", err.message);
+  }
+  return { token };
 }
 __name(verifyCode, "verifyCode");
+var watTime = /* @__PURE__ */ __name((d) => d.toLocaleString("en-GB", { timeZone: "Africa/Lagos", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", hour12: false }), "watTime");
+var deviceLabel = /* @__PURE__ */ __name((ua) => {
+  const u = String(ua || "");
+  if (/iPhone/.test(u)) return "an iPhone";
+  if (/iPad/.test(u)) return "an iPad";
+  if (/Android/.test(u)) return "an Android phone";
+  if (/Windows/.test(u)) return "a Windows computer";
+  if (/Mac OS X|Macintosh/.test(u)) return "a Mac";
+  if (/Linux/.test(u)) return "a Linux computer";
+  return "a new phone or browser";
+}, "deviceLabel");
+async function securityAlert(ctx, seller, { event, subject, text }) {
+  const full = `${text} If this wasn't you, contact TrustGap support now at ${ctx.config.siteUrl}/contact.html. TrustGap will never ask you for your login code.`;
+  await ctx.notify.send({ event, phone: seller.phone, email: seller.email, emailSubject: subject, sms: `TrustGap: ${full}` });
+  await insert(ctx.env, "notifications", {
+    seller_id: seller.id,
+    kind: "service",
+    title: subject,
+    body: full,
+    link_url: `${ctx.config.siteUrl}/seller/settings.html`,
+    created_at: iso(ctx.now())
+  });
+}
+__name(securityAlert, "securityAlert");
+async function noteDevice(ctx, seller, rawDevice, userAgent) {
+  const device = str(rawDevice);
+  const now = iso(ctx.now());
+  const known = await first(ctx.env, "SELECT COUNT(*) n FROM seller_devices WHERE seller_id = ?", seller.id);
+  const hash = /^[A-Za-z0-9_-]{16,64}$/.test(device) ? await sha256Hex(`${seller.id}:${device}`) : null;
+  const seen = hash && await first(ctx.env, "SELECT id FROM seller_devices WHERE seller_id = ? AND device_hash = ?", seller.id, hash);
+  if (seen) {
+    await run(ctx.env, "UPDATE seller_devices SET last_seen_at = ? WHERE id = ?", now, seen.id);
+    return;
+  }
+  const label = deviceLabel(userAgent);
+  if (hash) await insert(ctx.env, "seller_devices", { seller_id: seller.id, device_hash: hash, label, first_seen_at: now, last_seen_at: now });
+  if (known.n > 0) {
+    await securityAlert(ctx, seller, {
+      event: "login_new_device",
+      subject: "New login to your TrustGap account",
+      text: `Someone logged in to your seller account on ${label} at ${watTime(ctx.now())}.`
+    });
+  }
+}
+__name(noteDevice, "noteDevice");
 async function createSession(ctx, { sellerId = null, isAdmin = false, staffId = null }) {
   const token = randomToken(32);
   const hours = isAdmin || staffId ? 12 : ctx.config.sessionDays * 24;
@@ -6743,6 +7264,7 @@ async function setPayoutAccount(ctx, seller, input) {
       `That account belongs to "${accountName}", which does not match your registered name "${seller.full_name}". Payouts can only go to an account in your own name.`
     );
   }
+  const replaced = seller.payout_account_number && (seller.payout_account_number !== accountNumber || seller.payout_bank_code !== bankCode);
   await update(ctx.env, "sellers", seller.id, {
     payout_bank_code: bankCode,
     payout_bank_name: bank.name,
@@ -6750,6 +7272,13 @@ async function setPayoutAccount(ctx, seller, input) {
     payout_account_name: accountName,
     payout_verified_at: iso(ctx.now())
   });
+  if (replaced) {
+    await securityAlert(ctx, seller, {
+      event: "payout_account_changed",
+      subject: "Your payout account was changed",
+      text: `Your payout account was changed to ${bank.name} \u2022\u2022\u2022\u2022${accountNumber.slice(-4)} at ${watTime(ctx.now())}. Payouts now go there.`
+    });
+  }
   return sellerView(await getSeller(ctx, seller.id), ctx.config);
 }
 __name(setPayoutAccount, "setPayoutAccount");
@@ -7247,12 +7776,15 @@ async function receiveReturn(ctx, ret, by) {
 __name(receiveReturn, "receiveReturn");
 async function verifyReturnPin(ctx, ret, pin, actor) {
   if (!isOpenReturn(ret)) throw new UserError("This return is already closed.");
-  if (ret.pin_attempts >= ctx.config.pinMaxAttempts) throw new UserError("Too many wrong PINs. Contact TrustGap support to continue.");
+  const max = ctx.config.pinMaxAttempts;
+  const took = await run(ctx.env, "UPDATE returns SET pin_attempts = pin_attempts + 1 WHERE id = ? AND pin_attempts < ?", ret.id, max);
+  if (!took.meta?.changes) throw new UserError("Too many wrong PINs. Contact TrustGap support to continue.");
   if (!safeEqual(str(pin), await revealReturnPin(ctx, ret))) {
-    await run(ctx.env, "UPDATE returns SET pin_attempts = pin_attempts + 1 WHERE id = ?", ret.id);
     await logEvent(ctx, ret.order_id, actor, "wrong_return_pin");
-    throw new UserError(`Wrong PIN. ${ctx.config.pinMaxAttempts - ret.pin_attempts - 1} attempt(s) left.`);
+    const used = (await first(ctx.env, "SELECT pin_attempts FROM returns WHERE id = ?", ret.id))?.pin_attempts ?? max;
+    throw new UserError(`Wrong PIN. ${Math.max(0, max - used)} attempt(s) left.`);
   }
+  await run(ctx.env, "UPDATE returns SET pin_attempts = MAX(0, pin_attempts - 1) WHERE id = ?", ret.id);
   if (!await receiveReturn(ctx, ret, actor)) throw new UserError("This return was already updated.");
 }
 __name(verifyReturnPin, "verifyReturnPin");
@@ -7648,12 +8180,12 @@ async function startCheckout(ctx, deal, promoInput, { acknowledged = false, term
 }
 __name(startCheckout, "startCheckout");
 async function buyerPromo(ctx, deal, input) {
-  const code = await checkPromo(ctx, input);
+  const code = isBuyerCode(input) ? await checkBuyerCode(ctx, input) : await checkPromo(ctx, input);
   if (!code) return null;
   if (deal.promo_code) throw new UserError("This link already has a reduced TrustGap fee. Keep your code for another deal.");
   const discount = halfFee(buyerPart(deal.fee_payer, deal.platform_fee));
   if (!discount) throw new UserError("The seller pays the TrustGap fee on this deal, so your code has nothing to reduce. Keep it for another deal.");
-  return { code, discount };
+  return { code, discount, kind: isBuyerCode(code) ? "invite" : "early_access" };
 }
 __name(buyerPromo, "buyerPromo");
 async function getCheckout(ctx, deal, checkoutId) {
@@ -7695,8 +8227,9 @@ async function placeOrder(ctx, { deal, input }) {
   if (input.expected_total !== void 0 && Number(input.expected_total) !== total) {
     throw new UserError(`This deal now costs ${formatNaira(total)}. Please go back to step 1 and check it again.`, 409);
   }
-  const promoCode = discount ? await checkPromo(ctx, money.promo_code) : deal.promo_code || null;
-  if (discount) {
+  const inviteUse = discount && isBuyerCode(money.promo_code) ? await buyerCodeFor(ctx, money.promo_code, buyerPhone) : null;
+  const promoCode = inviteUse ? inviteUse.code : discount ? await checkPromo(ctx, money.promo_code) : deal.promo_code || null;
+  if (discount && !inviteUse) {
     const allowed = await buyerCodeUses(ctx, buyerPhone);
     if (await buyerPromoUses(ctx, buyerPhone, promoCode) >= allowed) {
       throw new UserError(`This phone number has already used the early-access code${allowed > 1 ? ` ${allowed} times (all the uses its invites earned)` : ""}. Go back to step 1 and remove it to continue.`, 409);
@@ -7741,6 +8274,7 @@ async function placeOrder(ctx, { deal, input }) {
     created_at: iso(ctx.now())
   });
   await logEvent(ctx, id, "buyer", "terms_accepted", { terms_hash: checkout.terms_hash });
+  if (inviteUse) await holdBuyerCode(ctx, inviteUse, buyerPhone, id);
   const order = await getOrder(ctx, id);
   if (input.pay_method === "transfer" || !ctx.config.cardPayments) {
     await openTransferAccount(ctx, order);
@@ -7908,13 +8442,23 @@ async function saveCourierCode(ctx, table, row, code) {
   await update(ctx.env, table, row.id, { courier_code_enc: await encrypt(code, ctx.config.appSecret) });
 }
 __name(saveCourierCode, "saveCourierCode");
-async function bookPickup(ctx, seller, orderId, packingNote) {
+var MAX_DISPATCH_PHOTOS = 3;
+async function bookPickup(ctx, seller, orderId, packingNote, photoInput = []) {
   const order = await first(ctx.env, "SELECT * FROM orders WHERE id = ? AND seller_id = ?", orderId, seller.id);
   if (!order) throw new UserError("Order not found.", 404);
   const note = str(packingNote).slice(0, 500);
   if (note.length < 5) {
     throw new UserError("Add a short packing note (serial number, colour, what is in the box). It is your evidence if there is a dispute.");
   }
+  const min = ctx.config.dispatchPhotos;
+  const parsed = await parsePhotos(photoInput, MAX_DISPATCH_PHOTOS);
+  if (parsed.length < min) {
+    throw new UserError(`Take ${min === 1 ? "a photo" : `at least ${min} photos`} of the item and its packaging before booking the courier. They are your evidence if the buyer reports a problem.`);
+  }
+  if (order.status !== "paid") throw new UserError("Pickup can only be booked for a paid order that has not shipped.");
+  const photos = await checkEvidence(ctx, order, parsed, {
+    listing: await all(ctx.env, "SELECT position, phash FROM deal_photos WHERE deal_id = ? AND phash IS NOT NULL", order.deal_id)
+  });
   if (fakePaymentRealCourier(ctx)) throw new UserError(FAKE_PAYMENT_REAL_COURIER);
   const deal = await getDeal(ctx, order.deal_id);
   const won = await transition(ctx, order.id, ["paid"], {
@@ -7922,7 +8466,23 @@ async function bookPickup(ctx, seller, orderId, packingNote) {
     delivery_status: "booking",
     packing_note: note,
     dispatched_at: iso(ctx.now())
-  });
+  }, (h) => [
+    h.sql("DELETE FROM dispatch_photos WHERE order_id = ?", order.id),
+    ...photos.map((p2, i) => h.insert("dispatch_photos", {
+      order_id: order.id,
+      position: i + 1,
+      mime: p2.mime,
+      data: p2.data,
+      sha256: p2.sha256,
+      bytes: p2.bytes,
+      source: p2.source,
+      stamp_code: p2.stamp_code,
+      captured_at: p2.captured_at,
+      phash: p2.phash,
+      flags: JSON.stringify(p2.flags || []),
+      created_at: iso(ctx.now())
+    }))
+  ]);
   if (!won) throw new UserError("Pickup can only be booked for a paid order that has not shipped.");
   let booking;
   try {
@@ -7955,7 +8515,7 @@ async function bookPickup(ctx, seller, orderId, packingNote) {
     ledgerInsert("delivery_cost", courierCost, ctx.logistics.name),
     ...margin > 0 ? [ledgerInsert("delivery_margin", margin, "trustgap")] : []
   ]);
-  await logEvent(ctx, order.id, "seller", "pickup_booked", { delivery_ref: booking.deliveryRef, packing_note: note });
+  await logEvent(ctx, order.id, "seller", "pickup_booked", { delivery_ref: booking.deliveryRef, packing_note: note, photos: photos.length });
   await ctx.notify.send({
     orderId: order.id,
     event: "pickup_booked",
@@ -8021,12 +8581,15 @@ async function deliveryNotice(ctx, order, stage, reason = "") {
 __name(deliveryNotice, "deliveryNotice");
 async function verifyDeliveryPin(ctx, order, pin, actor) {
   if (order.status !== "shipping") throw new UserError("This order is not out for delivery.");
-  if (order.pin_attempts >= ctx.config.pinMaxAttempts) throw new UserError("Too many wrong PINs. Contact TrustGap support to continue.");
+  const max = ctx.config.pinMaxAttempts;
+  const took = await run(ctx.env, "UPDATE orders SET pin_attempts = pin_attempts + 1 WHERE id = ? AND pin_attempts < ?", order.id, max);
+  if (!took.meta?.changes) throw new UserError("Too many wrong PINs. Contact TrustGap support to continue.");
   if (!safeEqual(str(pin), await revealPin(ctx, order))) {
-    await run(ctx.env, "UPDATE orders SET pin_attempts = pin_attempts + 1 WHERE id = ?", order.id);
     await logEvent(ctx, order.id, actor, "wrong_pin");
-    throw new UserError(`Wrong PIN. ${ctx.config.pinMaxAttempts - order.pin_attempts - 1} attempt(s) left.`);
+    const used = (await first(ctx.env, "SELECT pin_attempts FROM orders WHERE id = ?", order.id))?.pin_attempts ?? max;
+    throw new UserError(`Wrong PIN. ${Math.max(0, max - used)} attempt(s) left.`);
   }
+  await run(ctx.env, "UPDATE orders SET pin_attempts = MAX(0, pin_attempts - 1) WHERE id = ?", order.id);
   if (!await markDelivered(ctx, order, actor, "delivered_with_pin")) throw new UserError("This order was already updated.");
 }
 __name(verifyDeliveryPin, "verifyDeliveryPin");
@@ -8202,6 +8765,15 @@ async function evidenceDetails(ctx, disputeId, { statementId = null } = {}) {
   })));
 }
 __name(evidenceDetails, "evidenceDetails");
+async function dispatchPhotoDetails(ctx, orderId, { staff = true } = {}) {
+  const rows = await all(ctx.env, "SELECT id, source, stamp_code, captured_at, flags FROM dispatch_photos WHERE order_id = ? ORDER BY position", orderId);
+  const until = addHours(ctx.now(), EVIDENCE_LINK_HOURS);
+  return Promise.all(rows.map(async (r) => {
+    const url = `${ctx.config.apiUrl}/api/evidence/${await signLink(ctx.config.appSecret, `xp${r.id}`, until)}`;
+    return staff ? { url, source: r.source || "upload", stamp_code: r.stamp_code, captured_at: r.captured_at, warnings: describeFlags(JSON.parse(r.flags || "[]")) } : url;
+  }));
+}
+__name(dispatchPhotoDetails, "dispatchPhotoDetails");
 async function evidenceUrls(ctx, disputeId, { statementId = null } = {}) {
   const rows = await all(ctx.env, "SELECT id FROM dispute_photos WHERE dispute_id = ? AND statement_id IS ? ORDER BY position", disputeId, statementId);
   const until = addHours(ctx.now(), EVIDENCE_LINK_HOURS);
@@ -8222,6 +8794,11 @@ async function resolveDispute(ctx, disputeId, input, { by = "admin" } = {}) {
   const note = requireLength(input.note, "Decision note", 10, 2e3);
   const fault = str(input.fault || "none");
   if (!FAULTS[fault]) throw new UserError("Choose who is at fault.");
+  const finding = str(input.finding);
+  if (!FINDINGS[finding]) throw new UserError("Choose what the evidence showed.");
+  const automatable = { yes: 1, no: 0 }[str(input.automatable).toLowerCase()];
+  if (automatable === void 0) throw new UserError("Say whether a fixed rule could have made this decision (yes or no).");
+  const logDecision = /* @__PURE__ */ __name(() => run(ctx.env, "UPDATE disputes SET finding = ?, automatable = ? WHERE id = ?", finding, automatable, dispute.id), "logDecision");
   const decision = { buyerRefund, sellerPayout, sellerCharge, note, by, fault, ...applyDisputeFee((await getDeal(ctx, order.deal_id)).dispute_fee, fault, { buyerRefund, sellerPayout, sellerCharge }) };
   let ret = await activeReturn(ctx, order.id);
   const withBuyer = Boolean(order.delivered_at) || dispute.parcel_location === "buyer";
@@ -8249,10 +8826,12 @@ async function resolveDispute(ctx, disputeId, input, { by = "admin" } = {}) {
     const sms = `TrustGap decision on ${order.ref}. ${decisionSummary({ ...decision, refundFeeKobo: refundFee(decision.buyerRefund, ctx.config.refundFee) })} The refund is sent once the seller has the item back.`;
     await ctx.notify.send({ orderId: order.id, event: "dispute_decided", phone: order.buyer_phone, email: order.buyer_email, sms });
     await ctx.notify.send({ orderId: order.id, event: "dispute_decided", phone: seller.phone, email: seller.email, sms });
+    await logDecision();
     await alertDecision(ctx, order, dispute, { by, summary: decisionSummary(decision) });
     return { waiting_for_return: true };
   }
   await settleDispute(ctx, order, dispute, decision);
+  await logDecision();
   await alertDecision(ctx, order, dispute, { by, summary: decisionSummary(decision) });
   return { waiting_for_return: false };
 }
@@ -8333,7 +8912,7 @@ async function releaseToSeller(ctx, order, reason) {
   const deal = await getDeal(ctx, order.deal_id);
   const waived = [
     ...deal.fee_waived > 0 ? [[deal.fee_waived, deal.promo_code === FREE_DEAL_CODE ? "referral" : "promo"]] : [],
-    ...order.promo_discount > 0 ? [[order.promo_discount, "promo"]] : []
+    ...order.promo_discount > 0 ? [[order.promo_discount, isBuyerCode(order.promo_code) ? "buyer_referral" : "promo"]] : []
   ];
   const recovered = Math.min(seller.amount_owed, order.seller_payout);
   const payout = order.seller_payout - recovered;
@@ -8356,6 +8935,11 @@ async function releaseToSeller(ctx, order, reason) {
     await rewardReferral(ctx, order);
   } catch (err) {
     console.error("referral reward failed", order.ref, err.message);
+  }
+  try {
+    await rewardBuyerReferral(ctx, order);
+  } catch (err) {
+    console.error("buyer referral reward failed", order.ref, err.message);
   }
   await sendPendingTransfers(ctx, order.id);
   await ctx.notify.send({
@@ -8493,6 +9077,7 @@ __name(settleTransfer, "settleTransfer");
 
 // src/core/leads.js
 init_http();
+init_db();
 var FORMS = ["survey", "early_access"];
 var MAX_FIELDS = 90;
 var MAX_VALUE = 2e3;
@@ -8514,9 +9099,11 @@ async function forwardLead(ctx, body) {
   if (total > MAX_TOTAL) throw new UserError("This response is too long.");
   const joining = body.form === "early_access" || fields.early_access === "yes";
   const invite = joining ? await joinEarlyAccess(ctx, fields) : null;
-  if (invite) Object.assign(fields, { invite_code: invite.code, invited_by: String(fields.ref || "").toUpperCase() });
-  delete fields.ref;
-  const reply = invite ? { ok: true, invite } : { ok: true };
+  if (invite) Object.assign(fields, { invite_code: invite.code, invited_by: String(fields.ref || "").toUpperCase(), repeat: invite.isNew ? "no" : "yes" });
+  for (const k of ["ref", "known_phone", "known_email"]) delete fields[k];
+  if (fields.phone) fields.phone = phoneOf(fields.phone) || fields.phone;
+  const reply = invite ? { ok: true, invite: { code: invite.code, link: invite.link } } : { ok: true };
+  if (body.form === "early_access" && invite?.sheetSent && !invite.added) return { ...reply, duplicate: true };
   const id = String(fields.submission_id || "").slice(0, 80);
   if (id && !await hit(ctx, `lead:${id}`, 1, 86400)) return { ...reply, duplicate: true };
   for (const contact of [fields.phone, fields.email].filter(Boolean)) {
@@ -8532,6 +9119,7 @@ async function forwardLead(ctx, body) {
     res = null;
   }
   if (!res?.ok) throw new UserError("We couldn\u2019t save your answers just now. Please try again in a minute.", 502);
+  if (body.form === "early_access" && invite) await run(ctx.env, "UPDATE early_access SET sheet_sent_at = COALESCE(sheet_sent_at, ?) WHERE id = ?", fields.received_at, invite.id);
   return reply;
 }
 __name(forwardLead, "forwardLead");
@@ -8539,13 +9127,13 @@ __name(forwardLead, "forwardLead");
 // src/core/newsletter.js
 init_db();
 init_common();
-var ROLES = ["buyer", "seller", "both"];
+var ROLES2 = ["buyer", "seller", "both"];
 async function subscribe(ctx, input) {
   if (input.consent !== true) throw new UserError("Tick the box to agree to receive TrustGap news and tips.");
   const name = requireLength(input.name, "Your name", 2, 80);
   const phone = normalisePhone(input.phone);
   const email = validEmail(input.email);
-  const role = ROLES.includes(input.role) ? input.role : "buyer";
+  const role = ROLES2.includes(input.role) ? input.role : "buyer";
   const now = iso(ctx.now());
   const existing = await first(ctx.env, "SELECT * FROM newsletter_subscribers WHERE email = ?", email);
   let id;
@@ -8573,7 +9161,7 @@ async function subscribe(ctx, input) {
     });
   }
   if (!existing?.welcomed_at) {
-    const mail = newsletterWelcomeEmail(ctx, { firstName: firstName(name), role, optOutUrl: await optOutUrl(ctx, `l${id}`) });
+    const mail = newsletterWelcomeEmail(ctx, { firstName: firstName2(name), role, optOutUrl: await optOutUrl(ctx, `l${id}`) });
     await ctx.notify.send({ event: "newsletter_welcome", email, sms: mail.text, emailSubject: mail.subject, emailHtml: mail.html });
     await run(ctx.env, "UPDATE newsletter_subscribers SET welcomed_at = ? WHERE id = ?", now, id);
   }
@@ -16518,9 +17106,9 @@ var Memories = class extends APIResource {
    * ```
    */
   create(memoryStoreID, params, options) {
-    const { view: view3, betas, workspace_id, ...body } = params;
+    const { view: view4, betas, workspace_id, ...body } = params;
     return this._client.post(path`/v1/memory_stores/${memoryStoreID}/memories`, {
-      query: { view: view3 },
+      query: { view: view4 },
       body,
       ...options,
       headers: buildHeaders([
@@ -16584,9 +17172,9 @@ var Memories = class extends APIResource {
    * ```
    */
   update(memoryID, params, options) {
-    const { memory_store_id, view: view3, betas, workspace_id, ...body } = params;
+    const { memory_store_id, view: view4, betas, workspace_id, ...body } = params;
     return this._client.post(path`/v1/memory_stores/${memory_store_id}/memories/${memoryID}`, {
-      query: { view: view3 },
+      query: { view: view4 },
       body,
       ...options,
       headers: buildHeaders([
@@ -37061,12 +37649,13 @@ FACTS ABOUT TRUSTGAP
   Changing your mind, or refusing an item that matches the description: the buyer's refund is reduced by twice the delivery fee (both trips), plus the dispute fee if TrustGap has to decide it. The buyer accepts this before paying.
 - Early-access code EARLYGAP takes 50% off the TrustGap fee (delivery still applies) on one deal, until 28 February 2027.
 - Seller invites: a seller who joins with another seller's invite link gets 50% off the TrustGap fee on their first 2 deals; the inviter earns one more such deal when that seller completes their first protected deal. These can't be combined with EARLYGAP.
+- Buyer invites (start when the EARLYGAP offer ends, 28 February 2027): after a completed order, a buyer's tracking page shows their personal invite code (TGB-XXXXXX). A friend who types it in "Have a code?" on their first TrustGap order gets 50% off their share of the TrustGap fee; a seller who signs up with the buyer's link gets 50% off their first 2 deals. When that friend's first deal completes with no dispute, the buyer earns 50% off their share of the TrustGap fee on a later order: they type their own code when paying. Each reward lasts 90 days. One code per order.
 - Every refund, whoever is at fault, is sent minus the bank transfer fee: \u20A640, or \u20A670 when the refund is above \u20A650,000.
 - When something goes wrong: wrong, fake, damaged or not as described: report it within the inspection window; the item goes back to the seller, then the refund is sent. Refused at the door: the same rider takes it back. Seller misses the ship-by time, or delivery isn't confirmed within 7 days of dispatch: the team reviews it. The money stays held until a decision. Both sides give their account and photos; the decision is explained in writing. Refunds are sent as soon as the decision is made (and the returned item is back with the seller), usually arriving the same day; banks can take 1 to 3 working days.
 - A seller who loses a dispute may owe a charge; it is taken from their next payout or paid from their dashboard, and they can't create links until it's paid.
 - TrustGap is in early access before launch on Monday 11 January 2027. People can join the early-access list at trustgap.co/early-access.html.
 - Real TrustGap links always start with https://trustgap.co/ with nothing between "trustgap.co" and the first "/". Lookalikes such as trustgap.co.pay-ng.com, trustgap-pay.com or trustgap.co@site.ng are scams. Anyone can paste a link into trustgap.co/link-check.html to see where it really goes; it never opens the link.
-- The TrustGap seller badge has three levels: Verified seller (identity or CAC record verified), Trusted seller (5 completed orders) and Top seller (25 completed orders), both with no more than 1 dispute decided against the seller per 20 orders. It is earned, never bought. It only counts when trustgap.co itself shows it, on the seller's payment link next to their record; a badge in a picture, flyer or chat proves nothing.
+- The TrustGap seller badge has three levels: Verified seller (identity or CAC record verified), Trusted seller (completed orders from 5 different buyers, \u20A62,000 or more each) and Top seller (from 25 different buyers), both with no more than 1 dispute decided against the seller per 20 orders. It is earned, never bought. It only counts when trustgap.co itself shows it, on the seller's payment link next to their record; a badge in a picture, flyer or chat proves nothing.
 - Support: support@trustgap.co, WhatsApp 0703 705 8330, Monday to Saturday, 8am to 8pm (WAT). General questions and partnerships: hello@trustgap.co.
 
 SCAM RED FLAGS (use these when checking a chat, a listing or a deal)
@@ -37095,14 +37684,14 @@ var PROFILE_FACTS = `SELLER TRUST PROFILES
 - Every profile says, in the seller's voice: "Only pay me through a trustgap.co link." A real profile is never a reason to pay into a personal account. If a trustgap.co/s/ address shows "no profile", whoever sent it may be pretending.
 - A buyer can press "Buy from <seller>" on a profile (when buyer requests are on): they enter the item and agreed price, verify their identity once, and the request goes straight to that seller, who fills in the photos and details. Only that seller can fill it in. The buyer then checks it and pays through TrustGap.`;
 function dealFacts(d) {
-  const naira2 = /* @__PURE__ */ __name((k) => `\u20A6${(Number(k || 0) / 100).toLocaleString("en-NG")}`, "naira");
+  const naira3 = /* @__PURE__ */ __name((k) => `\u20A6${(Number(k || 0) / 100).toLocaleString("en-NG")}`, "naira");
   const payer = { buyer: "the buyer", seller: "the seller", split: "half each" };
   return [
     "THE DEAL ON THIS PAGE (from TrustGap's records; numbers only):",
     `- Status: ${d.status}. Seller identity verified: ${d.seller?.identity_verified ? "yes" : "no"}.`,
-    `- Item price ${naira2(d.price?.item)}; delivery the buyer pays ${naira2(d.price?.delivery)}; TrustGap fee the buyer pays ${naira2((d.price?.platform_fee || 0) + (d.price?.processing_fee || 0))}; the buyer pays ${naira2(d.price?.total)} in total.`,
+    `- Item price ${naira3(d.price?.item)}; delivery the buyer pays ${naira3(d.price?.delivery)}; TrustGap fee the buyer pays ${naira3((d.price?.platform_fee || 0) + (d.price?.processing_fee || 0))}; the buyer pays ${naira3(d.price?.total)} in total.`,
     `- Delivery paid by ${payer[d.delivery_payer] || d.delivery_payer}; fees paid by ${payer[d.fee_payer] || d.fee_payer}.`,
-    `- The seller hands it to the courier within ${d.delivery_days} day(s) of payment. Inspection window: ${d.inspection_hours} hours after delivery. Dispute fee: ${naira2(d.dispute_fee)}.`,
+    `- The seller hands it to the courier within ${d.delivery_days} day(s) of payment. Inspection window: ${d.inspection_hours} hours after delivery. Dispute fee: ${naira3(d.dispute_fee)}.`,
     `- The link expires ${d.expires_at}.`
   ].join("\n");
 }
@@ -37316,7 +37905,9 @@ function publicRoutes(r) {
   });
   r.get("/api/referral/:code", async ({ ctx, params }) => {
     const s = ctx.config.referrals.on ? await findReferrer(ctx, params.code) : null;
-    return s ? { valid: true, business_name: s.business_name, welcome_deals: ctx.config.referrals.welcomeDeals } : { valid: false };
+    if (s) return { valid: true, business_name: s.business_name, welcome_deals: ctx.config.referrals.welcomeDeals };
+    const b = ctx.config.referrals.on ? await buyerInviter(ctx, params.code) : null;
+    return b ? { valid: true, business_name: b.name, by_buyer: true, welcome_deals: ctx.config.referrals.welcomeDeals } : { valid: false };
   });
   r.post("/api/check/met", ({ ctx, body }) => recordMet(ctx, body.villain));
   r.post("/api/newsletter", async ({ ctx, request, body }) => {
@@ -37346,6 +37937,8 @@ function publicRoutes(r) {
     pay_by_transfer: ctx.config.payByTransfer,
     card_payments: ctx.config.cardPayments,
     assistant: ctx.config.assistant.enabled,
+    // Cloudflare Turnstile's public site key, once the check is on (lib/human.js).
+    turnstile_site_key: humanCheckOn(ctx) ? ctx.config.turnstile.siteKey : null,
     // Checkout step 2 asks for a NIN or BVN with date of birth, once per phone number.
     buyer_verification: ctx.config.buyerVerification,
     // A buyer can start a deal and send the seller a request link (BUYER_REQUESTS).
@@ -37363,7 +37956,8 @@ function publicRoutes(r) {
   r.get("/api/early-access/:code", ({ ctx, params }) => inviteInfo(ctx, params.code));
   r.get("/api/banks", async ({ ctx }) => ({ banks: await ctx.payments.listBanks() }));
   r.post("/api/leads", ({ ctx, body }) => forwardLead(ctx, body));
-  r.post("/api/assistant", async ({ ctx, body }) => {
+  r.post("/api/assistant", async ({ ctx, body, request }) => {
+    const humanPass = await requireHumanForChat(ctx, request, body);
     let dealView2 = null;
     if (body.page === "deal" && /^[\w-]{8,80}$/.test(String(body.deal || ""))) {
       try {
@@ -37371,9 +37965,13 @@ function publicRoutes(r) {
       } catch {
       }
     }
-    return askAssistant(ctx, body, { dealView: dealView2 });
+    const out = await askAssistant(ctx, body, { dealView: dealView2 });
+    return humanPass ? { ...out, human_pass: humanPass } : out;
   });
-  r.post("/api/requests", ({ ctx, body }) => createRequest(ctx, body));
+  r.post("/api/requests", async ({ ctx, body, request }) => {
+    await requireHuman(ctx, request, body);
+    return createRequest(ctx, body);
+  });
   r.get("/api/requests/mine/:key", ({ ctx, params }) => buyerRequestView(ctx, params.key));
   r.post("/api/requests/mine/:key/cancel", ({ ctx, params }) => cancelRequest(ctx, params.key));
   r.get("/api/requests/:token", ({ ctx, params }) => publicRequestView(ctx, params.token));
@@ -37382,8 +37980,8 @@ function publicRoutes(r) {
     return { deal: await publicDealView(ctx, deal), rules: RULES2(deal) };
   });
   r.get("/api/evidence/:token", async ({ ctx, params }) => {
-    const id = (await verifyLink(ctx.config.appSecret, params.token, ctx.now()))?.match(/^dp(\d+)$/)?.[1];
-    const photo = id && await first(ctx.env, "SELECT mime, data, sha256, in_r2 FROM dispute_photos WHERE id = ?", Number(id));
+    const m = (await verifyLink(ctx.config.appSecret, params.token, ctx.now()))?.match(/^(dp|xp)(\d+)$/);
+    const photo = m && await first(ctx.env, `SELECT mime, data, sha256, in_r2 FROM ${m[1] === "xp" ? "dispatch_photos" : "dispute_photos"} WHERE id = ?`, Number(m[2]));
     const bytes = await photoBytes(ctx.env, photo);
     if (!bytes) throw notFound("This photo link has expired. Reload the page to see it again.");
     return new Response(new Uint8Array(bytes), {
@@ -37410,9 +38008,10 @@ function publicRoutes(r) {
     });
   });
   r.post("/api/deals/:token/accept", async ({ ctx, params, body }) => startCheckout(ctx, await loadDeal(ctx, params.token), body.promo_code, { acknowledged: body.penalty_acknowledged === true, termsAccepted: body.terms_accepted === true }));
-  r.post("/api/deals/:token/pay", async ({ ctx, params, body }) => {
+  r.post("/api/deals/:token/pay", async ({ ctx, params, body, request }) => {
     const deal = await loadDeal(ctx, params.token);
     if (deal.status !== "open") throw new UserError("This link is no longer available.", 410);
+    await requireHuman(ctx, request, body);
     const { order, payment_url } = await placeOrder(ctx, { deal, input: body });
     return { payment_url, track_token: order.buyer_token };
   });
@@ -37468,7 +38067,7 @@ button.alt{background:#fff;color:#0B1B3D;box-shadow:inset 0 0 0 1.5px #0B1B3D}.t
     if (ctx.payments.name !== "mock" || !ctx.config.testMode) throw notFound();
     const a = await first(ctx.env, "SELECT * FROM transfer_accounts WHERE tx_ref = ?", params.txRef);
     if (!a) throw notFound("Unknown test account.");
-    const naira2 = a.amount / 100;
+    const naira3 = a.amount / 100;
     return html(`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Test bank</title><style>body{font:16px system-ui,sans-serif;background:#F4F7FC;margin:0;padding:24px;color:#0B1B3D}
 .card{max-width:420px;margin:40px auto;background:#fff;border:1px solid #dfe5e2;border-radius:12px;padding:24px;text-align:center}
@@ -37476,9 +38075,9 @@ button{display:block;width:100%;margin:10px 0;padding:14px;border:0;border-radiu
 button.alt{background:#fff;color:#0B1B3D;box-shadow:inset 0 0 0 1.5px #0B1B3D}.tag{display:inline-block;background:#fff4dd;color:#9a5b00;border-radius:99px;padding:2px 10px;font-size:13px;font-weight:600}</style></head>
 <body><div class="card"><span class="tag">Simulated bank app</span><h1>Send to ${escapeHtml(a.account_number)}</h1>
 <p>${escapeHtml(a.bank_name)} \xB7 ${escapeHtml(a.account_name)}</p>
-<form method="post"><button name="amount" value="${naira2}">Send the right amount (${escapeHtml(formatNaira(a.amount))})</button>
-<button class="alt" name="amount" value="${Math.max(100, naira2 - 1e3)}">Send \u20A61,000 too little</button>
-<button class="alt" name="amount" value="${naira2 + 500}">Send \u20A6500 too much</button></form></div></body></html>`);
+<form method="post"><button name="amount" value="${naira3}">Send the right amount (${escapeHtml(formatNaira(a.amount))})</button>
+<button class="alt" name="amount" value="${Math.max(100, naira3 - 1e3)}">Send \u20A61,000 too little</button>
+<button class="alt" name="amount" value="${naira3 + 500}">Send \u20A6500 too much</button></form></div></body></html>`);
   });
   r.post("/mock/transfer/:txRef", async ({ ctx, params, body }) => {
     if (ctx.payments.name !== "mock" || !ctx.config.testMode) throw notFound();
@@ -37529,8 +38128,11 @@ a{color:#2350B0}.mark{display:flex;align-items:center;justify-content:center;gap
         eta: deliveryEstimate(ctx.config, ctx.now(), deal, o),
         photos: await dealPhotos(ctx, deal),
         seller_name: seller.business_name,
-        // So a happy buyer who also sells can join with this seller's invite (their first deals free).
+        // So a happy buyer who also sells can join with this seller's invite (50% off their first deals).
         seller_invite: ctx.config.referrals.on && o.status === "completed" ? await refCode(ctx, seller) : null,
+        seller_invite_deals: ctx.config.referrals.welcomeDeals,
+        // The buyer's own invite code and rewards (buyer referrals, after the EARLYGAP offer ends).
+        buyer_invite: buyerProgramOn(ctx) && o.status === "completed" ? await buyerInviteView(ctx, o.buyer_phone, o.buyer_name) : null,
         paid_at: o.paid_at,
         seller_phone: seller.phone,
         delivery_state: o.delivery_state,
@@ -37572,7 +38174,7 @@ a{color:#2350B0}.mark{display:flex;align-items:center;justify-content:center;gap
       // "I bought safely with TrustGap" (BUYER_RECEIPTS), once the order is completed.
       receipt: await receiptForBuyer(ctx, o, deal),
       return: await returnView(ctx, await activeReturn(ctx, o.id)),
-      announcements: await bannersFor(ctx, "buyers", { optedIn: Boolean(o.buyer_marketing_opt_in_at), person: { first_name: firstName(o.buyer_name) } }),
+      announcements: await bannersFor(ctx, "buyers", { optedIn: Boolean(o.buyer_marketing_opt_in_at), person: { first_name: firstName2(o.buyer_name) } }),
       case: await caseView(ctx, await openCase(ctx, o.id), { viewer: "buyer" }),
       dispute: dispute && {
         // Only the buyer's own photos (a later report can be the seller's, about the returned item).
@@ -37698,9 +38300,15 @@ var dealView = /* @__PURE__ */ __name((ctx, d) => ({
   promo_code: d.promo_code || null
 }), "dealView");
 function sellerRoutes(r) {
-  r.post("/api/auth/signup", ({ ctx, body }) => signup(ctx, body));
-  r.post("/api/auth/login", ({ ctx, body }) => requestLogin(ctx, body));
-  r.post("/api/auth/verify", ({ ctx, body }) => verifyCode(ctx, body));
+  r.post("/api/auth/signup", async ({ ctx, body, request }) => {
+    await requireHuman(ctx, request, body);
+    return signup(ctx, body);
+  });
+  r.post("/api/auth/login", async ({ ctx, body, request }) => {
+    await requireHuman(ctx, request, body);
+    return requestLogin(ctx, body);
+  });
+  r.post("/api/auth/verify", ({ ctx, body, request }) => verifyCode(ctx, { ...body, user_agent: request.headers.get("User-Agent") || "" }));
   r.post("/api/auth/logout", async ({ ctx, request }) => {
     await logout(ctx, await authenticate(ctx, request));
     return { ok: true };
@@ -37709,7 +38317,7 @@ function sellerRoutes(r) {
   r.post("/api/seller/notifications/seen", async ({ ctx, request, body }) => markSeen(ctx, (await requireSeller(ctx, request)).seller, body.up_to));
   r.get("/api/seller/announcements", async ({ ctx, request }) => {
     const { seller } = await requireSeller(ctx, request);
-    return { announcements: await bannersFor(ctx, "sellers", { optedIn: Boolean(seller.marketing_opt_in_at), person: { first_name: firstName(seller.full_name), business_name: seller.business_name } }) };
+    return { announcements: await bannersFor(ctx, "sellers", { optedIn: Boolean(seller.marketing_opt_in_at), person: { first_name: firstName2(seller.full_name), business_name: seller.business_name } }) };
   });
   r.get("/api/seller/me", async ({ ctx, request }) => {
     const { seller } = await requireSeller(ctx, request);
@@ -37811,6 +38419,9 @@ function sellerRoutes(r) {
         delivery_status: o.delivery_status,
         delivery_label: DELIVERY_LABELS[o.delivery_status] || o.delivery_status,
         packing_note: o.packing_note,
+        dispatch_photos: await dispatchPhotoDetails(ctx, o.id, { staff: false }),
+        dispatch_photos_needed: ctx.config.dispatchPhotos,
+        dispatch_photos_max: MAX_DISPATCH_PHOTOS,
         ship_by: o.ship_by,
         delivered_at: o.delivered_at,
         inspection_ends_at: o.inspection_ends_at,
@@ -37845,7 +38456,7 @@ function sellerRoutes(r) {
   }, "sellerOrder");
   r.get("/api/seller/orders/:id/photo-stamp", async ({ ctx, request, params }) => {
     const o = await sellerOrder(ctx, request, params.id);
-    if (!isOpenReturn(await activeReturn(ctx, o.id)) && !await openCase(ctx, o.id)) throw new UserError("There is nothing to add photos to on this order.");
+    if (o.status !== "paid" && !isOpenReturn(await activeReturn(ctx, o.id)) && !await openCase(ctx, o.id)) throw new UserError("There is nothing to add photos to on this order.");
     return { stamp: await issueStamp(ctx, o) };
   });
   r.post("/api/seller/orders/:id/statement", async ({ ctx, request, params, body }) => {
@@ -37866,7 +38477,7 @@ function sellerRoutes(r) {
     return { ok: true };
   });
   r.post("/api/seller/orders/:id/book", async ({ ctx, request, params, body }) => {
-    await bookPickup(ctx, (await requireSeller(ctx, request)).seller, Number(params.id), body.packing_note);
+    await bookPickup(ctx, (await requireSeller(ctx, request)).seller, Number(params.id), body.packing_note, body.photos);
     return { ok: true };
   });
 }
@@ -37878,6 +38489,7 @@ init_common();
 var CLEAR_CONFIRMATION = "CLEAR TEST DATA";
 var TRANSACTIONS = [
   "DELETE FROM dispute_photos",
+  "DELETE FROM dispatch_photos",
   "DELETE FROM dispute_statements",
   "DELETE FROM disputes",
   "DELETE FROM returns",
@@ -37890,6 +38502,7 @@ var TRANSACTIONS = [
   "UPDATE referrals SET order_id = NULL",
   "UPDATE free_deals SET used_on_deal_id = NULL",
   "DELETE FROM orders",
+  "DELETE FROM deal_requests",
   "DELETE FROM checkouts",
   "DELETE FROM deal_photos",
   "UPDATE deals SET replaces_deal_id = NULL, copied_from_deal_id = NULL",
@@ -37907,9 +38520,11 @@ var SELLERS = [
   "DELETE FROM deal_templates",
   "DELETE FROM notifications WHERE seller_id IS NOT NULL",
   "DELETE FROM seller_actions",
+  "UPDATE early_access SET seller_rewards = 0",
   "DELETE FROM free_deals",
   "DELETE FROM referrals",
   "DELETE FROM sessions WHERE seller_id IS NOT NULL",
+  "DELETE FROM seller_devices",
   "DELETE FROM sellers"
 ];
 async function testDataCounts(ctx) {
@@ -37930,6 +38545,10 @@ async function clearTestData(ctx, { confirm, sellers = false } = {}) {
 }
 __name(clearTestData, "clearTestData");
 
+// src/core/sequence.js
+init_db();
+init_common();
+
 // src/core/crm.js
 init_db();
 init_common();
@@ -37938,7 +38557,7 @@ init_common();
 init_db();
 init_crypto();
 init_common();
-var ROLES2 = { customer_relations: "Customer relations", cr_admin: "Customer Relations Admin" };
+var ROLES3 = { customer_relations: "Customer relations", cr_admin: "Customer Relations Admin" };
 var TASK_STATUSES = { todo: "To do", in_progress: "In progress", done: "Done" };
 var PRIORITIES = { normal: "Normal", high: "High" };
 var TASK_KINDS = { general: "General", decide_dispute: "Decide a dispute" };
@@ -37949,7 +38568,7 @@ var staffView = /* @__PURE__ */ __name((s) => ({
   email: s.email,
   phone: s.phone,
   role: s.role,
-  role_label: ROLES2[s.role] || s.role,
+  role_label: ROLES3[s.role] || s.role,
   must_change_password: Boolean(s.must_change_password),
   disabled: Boolean(s.disabled_at),
   last_login_at: s.last_login_at,
@@ -37971,7 +38590,7 @@ async function createStaff(ctx, input, { by = "admin" } = {}) {
   const name = requireLength(input.name, "Name", 2, 100);
   const email = validEmail(input.email);
   const phone = str(input.phone) ? normalisePhone(input.phone) : null;
-  const role = ROLES2[input.role] ? input.role : "customer_relations";
+  const role = ROLES3[input.role] ? input.role : "customer_relations";
   if (role === "cr_admin") {
     if (by !== "admin") throw new UserError("Only the admin can add the Customer Relations Admin.", 403);
     if (!phone) throw new UserError("The Customer Relations Admin needs a phone number: login codes and dispute alerts go to it.");
@@ -38003,7 +38622,7 @@ async function updateStaff(ctx, id, input, { by = "admin", byStaffId = null } = 
   const fields = {};
   if (input.role !== void 0 && input.role !== s.role) {
     if (by !== "admin") throw new UserError("Only the admin can change a role.", 403);
-    if (!ROLES2[input.role]) throw new UserError("Unknown role.");
+    if (!ROLES3[input.role]) throw new UserError("Unknown role.");
     const phone = input.phone !== void 0 ? normalisePhone(input.phone) : s.phone;
     if (input.role === "cr_admin") {
       if (!phone) throw new UserError("The Customer Relations Admin needs a phone number: login codes and dispute alerts go to it.");
@@ -38200,7 +38819,7 @@ async function teamOrderView(ctx, staff, orderId) {
   const o = await getOrder(ctx, Number(orderId));
   const d = await getDeal(ctx, o.deal_id);
   const s = await getSeller(ctx, o.seller_id);
-  const disputes = await all(ctx.env, "SELECT id, opened_by, category, description, status, resolution_note, buyer_refund, seller_payout, seller_charge, decided_by, created_at FROM disputes WHERE order_id = ? ORDER BY id", o.id);
+  const disputes = await all(ctx.env, "SELECT id, opened_by, category, description, status, resolution_note, buyer_refund, seller_payout, seller_charge, decided_by, fault, finding, automatable, created_at FROM disputes WHERE order_id = ? ORDER BY id", o.id);
   const decideTask = await decisionTask(ctx, staff, o.id);
   return {
     order: {
@@ -38222,6 +38841,7 @@ async function teamOrderView(ctx, staff, orderId) {
       delivered_at: o.delivered_at,
       inspection_ends_at: o.inspection_ends_at,
       packing_note: o.packing_note,
+      dispatch_photos: await dispatchPhotoDetails(ctx, o.id),
       buyer: { name: o.buyer_name, phone: o.buyer_phone, email: o.buyer_email, state: o.delivery_state, address: o.delivery_address },
       seller: { business_name: s.business_name, name: s.full_name, phone: s.phone, email: s.email, identity_verified: Boolean(s.identity_verified_at) }
     },
@@ -38232,6 +38852,7 @@ async function teamOrderView(ctx, staff, orderId) {
       case: await caseView(ctx, await first(ctx.env, "SELECT * FROM disputes WHERE id = ?", x.id))
     }))),
     // Present only while she holds an open "Decide a dispute" task for this order: what the decision form needs.
+    findings: FINDINGS,
     decide: decideTask && {
       task_id: decideTask.id,
       dispute_id: disputes.find((x) => x.status === "open")?.id,
@@ -38267,8 +38888,8 @@ async function teamResolveDispute(ctx, staff, disputeId, input) {
   await withinTeamCap(ctx, dispute.order_id);
   const result = await resolveDispute(ctx, dispute.id, input, { by: `team:${staff.name}` });
   const d = await first(ctx.env, "SELECT * FROM disputes WHERE id = ?", dispute.id);
-  const naira2 = /* @__PURE__ */ __name((k) => "\u20A6" + (k / 100).toLocaleString("en-NG"), "naira");
-  await addNote(ctx, task.id, staff.name, `Decided: refund ${naira2(d.buyer_refund)}, seller paid ${naira2(d.seller_payout)}, seller charged ${naira2(d.seller_charge)}.${result.waiting_for_return ? " Money moves once the seller has the item back." : ""} Reason: ${d.resolution_note}`);
+  const naira3 = /* @__PURE__ */ __name((k) => "\u20A6" + (k / 100).toLocaleString("en-NG"), "naira");
+  await addNote(ctx, task.id, staff.name, `Decided: refund ${naira3(d.buyer_refund)}, seller paid ${naira3(d.seller_payout)}, seller charged ${naira3(d.seller_charge)}.${result.waiting_for_return ? " Money moves once the seller has the item back." : ""} Reason: ${d.resolution_note}`);
   await update(ctx.env, "tasks", task.id, { status: "done", completed_at: iso(ctx.now()), updated_at: iso(ctx.now()) });
   return result;
 }
@@ -38329,11 +38950,13 @@ async function allContacts(ctx) {
     FROM orders o GROUP BY o.buyer_phone`);
   const latest = buyers.length ? new Map((await all(ctx.env, `SELECT id, buyer_name, buyer_email FROM orders WHERE id IN (${buyers.map(() => "?").join(",")})`, ...buyers.map((b) => b.last_id))).map((o) => [o.id, o])) : /* @__PURE__ */ new Map();
   const subs = await all(ctx.env, "SELECT id, name, phone, email, role, source, created_at, unsubscribed_at FROM newsletter_subscribers");
-  const early = await all(ctx.env, `SELECT a.id, a.name, a.role, a.phone, a.email, a.code, a.created_at, a.access_granted_at, a.unsubscribed_at,
-      (SELECT COUNT(*) FROM early_access b WHERE b.referred_by = a.id) AS joined,
-      (SELECT COUNT(*) FROM early_access b WHERE b.referred_by = a.id AND b.verified_at IS NOT NULL) AS verified,
-      (SELECT i.name FROM early_access i WHERE i.id = a.referred_by) AS invited_by
-    FROM early_access a`);
+  const early = await all(ctx.env, `SELECT a.id, a.name, a.role, a.phone, a.email, a.code, a.created_at, a.access_granted_at, a.unsubscribed_at, a.verified_at,
+      a.sequence_stopped_at, a.sequence_stopped_by,
+      (SELECT COUNT(*) FROM early_access b WHERE b.referred_by = a.id AND b.merged_into IS NULL) AS joined,
+      (SELECT COUNT(*) FROM early_access b WHERE b.referred_by = a.id AND b.verified_at IS NOT NULL AND b.merged_into IS NULL) AS verified,
+      (SELECT i.name FROM early_access i WHERE i.id = a.referred_by) AS invited_by,
+      (SELECT GROUP_CONCAT(m.code, ', ') FROM early_access m WHERE m.merged_into = a.id) AS merged_codes
+    FROM early_access a WHERE a.merged_into IS NULL`);
   const tags = await all(ctx.env, "SELECT contact_key, tag FROM crm_tags ORDER BY tag");
   const activity = await all(ctx.env, "SELECT contact_key, MAX(created_at) AS at FROM crm_activity GROUP BY contact_key");
   const openFollowUps = await all(ctx.env, "SELECT contact_key, COUNT(*) AS n, MIN(due_at) AS due FROM tasks WHERE contact_key IS NOT NULL AND status != 'done' GROUP BY contact_key");
@@ -38421,7 +39044,10 @@ async function allContacts(ctx) {
       friends_using: m.verified,
       invited_by: m.invited_by || null,
       access_granted_at: m.access_granted_at,
-      subscribed: !m.unsubscribed_at
+      subscribed: !m.unsubscribed_at,
+      merged_codes: m.merged_codes || null,
+      sequence_stopped_at: m.sequence_stopped_at,
+      sequence_stopped_by: m.sequence_stopped_by
     };
     if (!c.opt_out_who) c.opt_out_who = `e${m.id}`;
     born(c, m.created_at);
@@ -38536,7 +39162,9 @@ async function contactDetail(ctx, key2) {
   const followUps = await all(ctx.env, `SELECT t.id, t.title, t.status, t.due_at, t.priority, s.name AS assignee_name FROM tasks t LEFT JOIN staff s ON s.id = t.assigned_to
     WHERE t.contact_key IN (${ph}) ORDER BY t.status = 'done', COALESCE(t.due_at, '9999')`, ...keys);
   const { opt_out_who, ...contact } = c;
-  return { contact, timeline: timeline.slice(0, 150), follow_ups: followUps.map((f) => ({ ...f, overdue: Boolean(f.due_at && f.status !== "done" && new Date(f.due_at) < ctx.now()) })) };
+  const duplicates = c.early_access ? (await possibleDuplicates(ctx)).filter((d) => d.a.key === c.key || d.b.key === c.key) : [];
+  const sequence = c.early_access ? await memberProgress(ctx, c.early_access.id) : null;
+  return { contact, possible_duplicates: duplicates, sequence, timeline: timeline.slice(0, 150), follow_ups: followUps.map((f) => ({ ...f, overdue: Boolean(f.due_at && f.status !== "done" && new Date(f.due_at) < ctx.now()) })) };
 }
 __name(contactDetail, "contactDetail");
 var log = /* @__PURE__ */ __name((ctx, key2, kind, body, author, refId = null) => insert(ctx.env, "crm_activity", { contact_key: key2, kind, body, author, ref_id: refId, created_at: iso(ctx.now()) }), "log");
@@ -38620,7 +39248,7 @@ async function emailContact(ctx, key2, input, who) {
   if (!c.email) throw new UserError("This contact has no email address.");
   const subject = requireLength(input.subject, "Subject", 3, 120);
   const body = requireLength(input.body, "Message", 5, 5e3);
-  const mail = writtenEmail(ctx, { subject, body, firstName: firstName(c.name) });
+  const mail = writtenEmail(ctx, { subject, body, firstName: firstName2(c.name) });
   const id = await ctx.notify.send({ event: "crm_email", email: c.email, sms: mail.text, emailSubject: subject, emailHtml: mail.html });
   await log(ctx, c.key, "email", `Email sent: \u201C${subject}\u201D`, who.actor, id);
   const row = await first(ctx.env, "SELECT status, last_error FROM outbox WHERE id = ?", id);
@@ -38668,13 +39296,13 @@ async function sendGroupEmail(ctx, input, who) {
   const rows = [];
   for (const c of to) {
     const optOut2 = c.opt_out_who ? await optOutUrl(ctx, c.opt_out_who) : null;
-    const mail = writtenEmail(ctx, { subject, body, firstName: firstName(c.name), optOut: optOut2, earlyAccess: !c.marketing_ok });
+    const mail = writtenEmail(ctx, { subject, body, firstName: firstName2(c.name), optOut: optOut2, earlyAccess: !c.marketing_ok });
     rows.push(insertStmt(ctx.env, "outbox", {
       event: "crm_group_email",
       announcement_id: id,
       to_email: c.email,
       sms: mail.text,
-      email_subject: subject.replace(/\{first_name\}/g, firstName(c.name) || "there"),
+      email_subject: subject.replace(/\{first_name\}/g, firstName2(c.name) || "there"),
       email_body: mail.text,
       email_html: mail.html,
       status: "queued",
@@ -38706,6 +39334,7 @@ async function crmDashboard(ctx) {
   const due = await first(ctx.env, `SELECT SUM(CASE WHEN due_at < ? THEN 1 ELSE 0 END) AS overdue, SUM(CASE WHEN due_at >= ? AND due_at < ? THEN 1 ELSE 0 END) AS today, COUNT(*) AS open
     FROM tasks WHERE contact_key IS NOT NULL AND status != 'done'`, iso(now), iso(now), new Date(now.getTime() + DAY2).toISOString());
   const recent = await all(ctx.env, "SELECT contact_key, kind, body, author, created_at FROM crm_activity ORDER BY id DESC LIMIT 12");
+  const duplicates = await possibleDuplicates(ctx);
   const names = new Map(list2.map((c) => [c.key, c.name || c.phone || c.email]));
   return {
     contacts: list2.length,
@@ -38717,7 +39346,8 @@ async function crmDashboard(ctx) {
     stage_help: STAGE_HELP,
     sales_30d: { orders: sales.n, value: sales.value },
     follow_ups: { open: due.open || 0, overdue: due.overdue || 0, today: due.today || 0 },
-    recent: recent.map((a) => ({ ...a, name: names.get(a.contact_key) || a.contact_key }))
+    recent: recent.map((a) => ({ ...a, name: names.get(a.contact_key) || a.contact_key })),
+    possible_duplicates: duplicates
   };
 }
 __name(crmDashboard, "crmDashboard");
@@ -38744,6 +39374,299 @@ async function sellerPipeline(ctx) {
   return { columns };
 }
 __name(sellerPipeline, "sellerPipeline");
+var sameName = /* @__PURE__ */ __name((x) => String(x || "").trim().toLowerCase().replace(/\s+/g, " "), "sameName");
+async function possibleDuplicates(ctx) {
+  const list2 = (await allContacts(ctx)).filter((c) => c.early_access && c.name);
+  const byName = /* @__PURE__ */ new Map();
+  for (const c of list2) {
+    const k = sameName(c.name);
+    if (!byName.has(k)) byName.set(k, []);
+    byName.get(k).push(c);
+  }
+  const pairs = [];
+  const brief = /* @__PURE__ */ __name((c) => ({
+    key: c.key,
+    id: c.early_access.id,
+    name: c.name,
+    phone: c.phone,
+    email: c.email,
+    code: c.early_access.code,
+    joined_at: c.early_access.joined_at,
+    role: c.early_access.role,
+    types: c.types
+  }), "brief");
+  for (const group of byName.values()) {
+    for (let i = 0; i < group.length; i++) {
+      for (let j = i + 1; j < group.length; j++) {
+        const [x, y] = [group[i], group[j]];
+        if (x.phone && y.phone || x.email && y.email && x.email.toLowerCase() !== y.email.toLowerCase()) continue;
+        const [a, b] = x.early_access.joined_at <= y.early_access.joined_at ? [x, y] : [y, x];
+        pairs.push({ a: brief(a), b: brief(b) });
+      }
+    }
+  }
+  return pairs.slice(0, 50);
+}
+__name(possibleDuplicates, "possibleDuplicates");
+async function mergeContacts(ctx, keepKey, dropKey, who) {
+  const keep = await findContact(ctx, keepKey);
+  const drop = await findContact(ctx, dropKey);
+  if (!keep.early_access || !drop.early_access) throw new UserError("Only two early-access entries can be merged here.");
+  if (drop.types.some((t) => t !== "early_access")) throw new UserError("The second entry is also a seller, buyer or subscriber. Keep that one and merge the other into it.");
+  const { keep: kept } = await mergeMembers(ctx, keep.early_access.id, drop.early_access.id);
+  const newKey = (await allContacts(ctx)).find((c) => c.early_access?.id === kept.id)?.key || keepKey;
+  const oldKeys = [.../* @__PURE__ */ new Set([...keysOf(drop), ...keysOf(keep)])].filter((k) => k !== newKey);
+  if (oldKeys.length) {
+    const ph = oldKeys.map(() => "?").join(",");
+    await ctx.env.DB.batch([
+      ctx.env.DB.prepare(`UPDATE crm_activity SET contact_key = ? WHERE contact_key IN (${ph})`).bind(newKey, ...oldKeys),
+      ctx.env.DB.prepare(`UPDATE OR IGNORE crm_tags SET contact_key = ? WHERE contact_key IN (${ph})`).bind(newKey, ...oldKeys),
+      ctx.env.DB.prepare(`DELETE FROM crm_tags WHERE contact_key IN (${ph})`).bind(...oldKeys),
+      ctx.env.DB.prepare(`UPDATE tasks SET contact_key = ? WHERE contact_key IN (${ph})`).bind(newKey, ...oldKeys)
+    ]);
+  }
+  await log(ctx, newKey, "note", `Merged with a second early-access entry (${[drop.phone, drop.email].filter(Boolean).join(", ")}, code ${drop.early_access.code}). That code still works and counts for this person.`, who.actor);
+  return contactDetail(ctx, newKey);
+}
+__name(mergeContacts, "mergeContacts");
+async function stopSequence(ctx, key2, stop, who) {
+  const c = await findContact(ctx, key2);
+  if (!c.early_access) throw new UserError("This contact isn\u2019t on the early-access list.");
+  await setStopped(ctx, c.early_access.id, stop, who);
+  await log(ctx, c.key, "note", stop ? "Early-access email sequence stopped for this person" : "Early-access email sequence restarted for this person", who.actor);
+  return contactDetail(ctx, c.key);
+}
+__name(stopSequence, "stopSequence");
+
+// src/core/sequence.js
+var DAY3 = 864e5;
+var AUDIENCES2 = { all: "Everyone on the list", seller: "Sellers (and \u201Cboth\u201D)", buyer: "Buyers (and \u201Cboth\u201D)" };
+var PER_RUN = 25;
+var dailyLimit = /* @__PURE__ */ __name((ctx) => Math.max(0, Number(ctx.env.EA_SEQUENCE_DAILY_LIMIT ?? 80) || 0), "dailyLimit");
+var lagosHour = /* @__PURE__ */ __name((d) => (d.getUTCHours() + 1) % 24, "lagosHour");
+var sendingHours = /* @__PURE__ */ __name((ctx) => {
+  const h = lagosHour(ctx.now());
+  return h >= 8 && h < 20;
+}, "sendingHours");
+var fits = /* @__PURE__ */ __name((step, role) => step.audience === "all" || !role || role === "both" || role === step.audience, "fits");
+function personalise2(ctx, text, m) {
+  return String(text).replace(/\{invite_link\}/g, eaLink(ctx, m.code)).replace(/\{early_access_code\}/g, ctx.config.promo?.code || "EARLYGAP");
+}
+__name(personalise2, "personalise");
+async function members(ctx) {
+  const rows = await all(ctx.env, `SELECT id, name, role, phone, email, code, created_at, unsubscribed_at, verified_at, sequence_stopped_at
+    FROM early_access WHERE merged_into IS NULL`);
+  const sellerPhones = new Set((await all(ctx.env, "SELECT phone FROM sellers WHERE phone_verified_at IS NOT NULL")).map((r) => r.phone));
+  const sellerEmails = new Set((await all(ctx.env, "SELECT LOWER(email) e FROM sellers WHERE phone_verified_at IS NOT NULL AND email IS NOT NULL")).map((r) => r.e));
+  const buyerPhones = new Set((await all(ctx.env, "SELECT DISTINCT buyer_phone p FROM orders WHERE paid_at IS NOT NULL")).map((r) => r.p));
+  const buyerEmails = new Set((await all(ctx.env, "SELECT DISTINCT LOWER(buyer_email) e FROM orders WHERE paid_at IS NOT NULL AND buyer_email IS NOT NULL")).map((r) => r.e));
+  return rows.map((m) => {
+    const mail = m.email?.toLowerCase();
+    const out = !m.email ? "no_email" : m.unsubscribed_at ? "opted_out" : m.sequence_stopped_at ? "stopped_by_team" : m.verified_at || sellerPhones.has(m.phone) || sellerEmails.has(mail) || buyerPhones.has(m.phone) || buyerEmails.has(mail) ? "using_trustgap" : null;
+    return { ...m, out };
+  });
+}
+__name(members, "members");
+function nextFor(m, steps, sends) {
+  const got = sends.filter((x) => x.member_id === m.id);
+  const done = new Set(got.map((x) => x.step_id));
+  const step = steps.find((s) => !done.has(s.id) && fits(s, m.role));
+  if (!step) return null;
+  const last = got.reduce((t, x) => x.sent_at > t ? x.sent_at : t, "");
+  const from = new Date(last || m.created_at);
+  return { step, due_at: new Date(from.getTime() + step.wait_days * DAY3) };
+}
+__name(nextFor, "nextFor");
+async function activeSteps(ctx) {
+  return all(ctx.env, "SELECT * FROM ea_sequence_steps WHERE active = 1 ORDER BY position, id");
+}
+__name(activeSteps, "activeSteps");
+async function runSequence(ctx) {
+  if (!sendingHours(ctx)) return 0;
+  const steps = await activeSteps(ctx);
+  if (!steps.length) return 0;
+  const since = iso(new Date(ctx.now().getTime() - DAY3));
+  const sentToday = (await first(ctx.env, "SELECT COUNT(*) n FROM ea_sequence_sends WHERE sent_at > ?", since)).n;
+  let room = Math.min(PER_RUN, dailyLimit(ctx) - sentToday);
+  if (room <= 0) return 0;
+  const sends = await all(ctx.env, "SELECT step_id, member_id, sent_at FROM ea_sequence_sends");
+  const now = ctx.now();
+  const due = (await members(ctx)).filter((m) => !m.out).map((m) => ({ m, next: nextFor(m, steps, sends) })).filter((x) => x.next && x.next.due_at <= now).sort((a, b) => a.next.due_at - b.next.due_at);
+  let queued = 0;
+  for (const { m, next } of due) {
+    if (room-- <= 0) break;
+    if (await queueStep(ctx, next.step, m)) queued++;
+  }
+  if (queued) await sendQueued(ctx);
+  return queued;
+}
+__name(runSequence, "runSequence");
+async function queueStep(ctx, step, m) {
+  const now = iso(ctx.now());
+  const claim = await run(ctx.env, "INSERT OR IGNORE INTO ea_sequence_sends (step_id, member_id, sent_at) VALUES (?, ?, ?)", step.id, m.id, now);
+  if (!claim.meta.changes) return false;
+  const fn = firstName2(m.name);
+  const optOut2 = await optOutUrl(ctx, `e${m.id}`);
+  const subject = personalise2(ctx, step.subject, m).replace(/\{first_name\}/g, fn || "there");
+  const mail = writtenEmail(ctx, { subject: personalise2(ctx, step.subject, m), body: personalise2(ctx, step.body, m), firstName: fn, optOut: optOut2, earlyAccess: true });
+  const outboxId = await insert(ctx.env, "outbox", {
+    event: "ea_sequence",
+    to_email: m.email,
+    sms: mail.text,
+    email_subject: subject,
+    email_body: mail.text,
+    email_html: mail.html,
+    status: "queued",
+    created_at: now
+  });
+  await ctx.env.DB.batch([
+    ctx.env.DB.prepare("UPDATE ea_sequence_sends SET outbox_id = ? WHERE step_id = ? AND member_id = ?").bind(outboxId, step.id, m.id),
+    insertStmt(ctx.env, "crm_activity", { contact_key: m.phone || `mail:${m.email.toLowerCase()}`, kind: "campaign", body: `Sequence email ${step.position}: \u201C${subject}\u201D`, author: "sequence", ref_id: outboxId, created_at: now })
+  ]);
+  return true;
+}
+__name(queueStep, "queueStep");
+var view3 = /* @__PURE__ */ __name((s, stats = {}) => ({
+  id: s.id,
+  position: s.position,
+  subject: s.subject,
+  body: s.body,
+  wait_days: s.wait_days,
+  audience: s.audience,
+  active: Boolean(s.active),
+  updated_at: s.updated_at,
+  updated_by: s.updated_by,
+  sent: stats.sent || 0,
+  due_now: stats.due_now || 0,
+  waiting: stats.waiting || 0
+}), "view");
+async function sequenceOverview(ctx) {
+  const steps = await all(ctx.env, "SELECT * FROM ea_sequence_steps ORDER BY position, id");
+  const active = steps.filter((s) => s.active);
+  const sends = await all(ctx.env, "SELECT step_id, member_id, sent_at FROM ea_sequence_sends");
+  const list2 = await members(ctx);
+  const now = ctx.now();
+  const stats = Object.fromEntries(steps.map((s) => [s.id, { sent: sends.filter((x) => x.step_id === s.id).length, due_now: 0, waiting: 0 }]));
+  let finished = 0;
+  for (const m of list2.filter((x) => !x.out)) {
+    const next = nextFor(m, active, sends);
+    if (!next) {
+      if (active.length) finished++;
+      continue;
+    }
+    stats[next.step.id][next.due_at <= now ? "due_now" : "waiting"]++;
+  }
+  const count2 = /* @__PURE__ */ __name((why) => list2.filter((m) => m.out === why).length, "count");
+  const since = iso(new Date(now.getTime() - DAY3));
+  return {
+    steps: steps.map((s) => view3(s, stats[s.id])),
+    audiences: AUDIENCES2,
+    people: {
+      on_list: list2.length,
+      in_sequence: list2.filter((m) => !m.out).length - finished,
+      finished,
+      using_trustgap: count2("using_trustgap"),
+      opted_out: count2("opted_out"),
+      stopped_by_team: count2("stopped_by_team"),
+      no_email: count2("no_email")
+    },
+    daily_limit: dailyLimit(ctx),
+    sent_last_24h: (await first(ctx.env, "SELECT COUNT(*) n FROM ea_sequence_sends WHERE sent_at > ?", since)).n,
+    sending_now: sendingHours(ctx),
+    email_ready: Boolean(ctx.env.RESEND_API_KEY || ctx.env.MAKE_WEBHOOK_URL)
+  };
+}
+__name(sequenceOverview, "sequenceOverview");
+function stepInput(input) {
+  const subject = requireLength(input.subject, "Subject", 3, 120);
+  const body = requireLength(input.body, "Message", 20, 5e3);
+  const wait = Number(input.wait_days);
+  if (!Number.isInteger(wait) || wait < 0 || wait > 90) throw new UserError("Days to wait must be a whole number from 0 to 90.");
+  const audience = str(input.audience) || "all";
+  if (!AUDIENCES2[audience]) throw new UserError("Choose who gets this email.");
+  if (/\{[a-z_]+\}/i.test(`${subject} ${body}`.replace(/\{(first_name|invite_link|early_access_code)\}/g, ""))) {
+    throw new UserError("Only {first_name}, {invite_link} and {early_access_code} can be filled in. Check the curly brackets.");
+  }
+  return { subject, body, wait_days: wait, audience, active: input.active === true || input.active === "true" || input.active === "on" ? 1 : 0 };
+}
+__name(stepInput, "stepInput");
+async function saveStep(ctx, id, input, who) {
+  const v = stepInput(input);
+  const now = iso(ctx.now());
+  if (id) {
+    const res = await run(
+      ctx.env,
+      "UPDATE ea_sequence_steps SET subject = ?, body = ?, wait_days = ?, audience = ?, active = ?, updated_at = ?, updated_by = ? WHERE id = ?",
+      v.subject,
+      v.body,
+      v.wait_days,
+      v.audience,
+      v.active,
+      now,
+      who.actor,
+      Number(id)
+    );
+    if (!res.meta.changes) throw new UserError("That email no longer exists.", 404);
+  } else {
+    const count2 = await first(ctx.env, "SELECT COUNT(*) n, COALESCE(MAX(position), 0) p FROM ea_sequence_steps");
+    if (count2.n >= 12) throw new UserError("A sequence can have up to 12 emails.");
+    await insert(ctx.env, "ea_sequence_steps", { ...v, position: count2.p + 1, created_at: now, updated_at: now, updated_by: who.actor });
+  }
+  return sequenceOverview(ctx);
+}
+__name(saveStep, "saveStep");
+async function deleteStep(ctx, id) {
+  await ctx.env.DB.batch([
+    ctx.env.DB.prepare("DELETE FROM ea_sequence_steps WHERE id = ?").bind(Number(id)),
+    ctx.env.DB.prepare("DELETE FROM ea_sequence_sends WHERE step_id = ?").bind(Number(id))
+  ]);
+  await renumber(ctx);
+  return sequenceOverview(ctx);
+}
+__name(deleteStep, "deleteStep");
+async function renumber(ctx, order) {
+  const ids = order || (await all(ctx.env, "SELECT id FROM ea_sequence_steps ORDER BY position, id")).map((r) => r.id);
+  if (ids.length) await ctx.env.DB.batch(ids.map((id, i) => ctx.env.DB.prepare("UPDATE ea_sequence_steps SET position = ? WHERE id = ?").bind(i + 1, id)));
+}
+__name(renumber, "renumber");
+async function moveStep(ctx, id, dir) {
+  const ids = (await all(ctx.env, "SELECT id FROM ea_sequence_steps ORDER BY position, id")).map((r) => r.id);
+  const i = ids.indexOf(Number(id));
+  const j = i + (dir === "up" ? -1 : 1);
+  if (i < 0 || j < 0 || j >= ids.length) return sequenceOverview(ctx);
+  [ids[i], ids[j]] = [ids[j], ids[i]];
+  await renumber(ctx, ids);
+  return sequenceOverview(ctx);
+}
+__name(moveStep, "moveStep");
+async function testStep(ctx, input) {
+  const v = stepInput({ ...input, wait_days: 0 });
+  const to = str(input.to).toLowerCase();
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(to)) throw new UserError("Enter the email address to send the test to.");
+  const sample = { code: "TEST123", name: "Ada" };
+  const mail = writtenEmail(ctx, { subject: `[Test] ${personalise2(ctx, v.subject, sample)}`, body: personalise2(ctx, v.body, sample), firstName: "Ada", optOut: `${ctx.config.siteUrl}/`, earlyAccess: true });
+  const id = await ctx.notify.send({ event: "ea_sequence_test", email: to, sms: mail.text, emailSubject: `[Test] ${personalise2(ctx, v.subject, sample).replace(/\{first_name\}/g, "Ada")}`, emailHtml: mail.html });
+  return { sent: await first(ctx.env, "SELECT status, last_error FROM outbox WHERE id = ?", id) };
+}
+__name(testStep, "testStep");
+async function setStopped(ctx, memberId, stop, who) {
+  const res = stop ? await run(ctx.env, "UPDATE early_access SET sequence_stopped_at = ?, sequence_stopped_by = ? WHERE id = ? AND merged_into IS NULL", iso(ctx.now()), who.actor, Number(memberId)) : await run(ctx.env, "UPDATE early_access SET sequence_stopped_at = NULL, sequence_stopped_by = NULL WHERE id = ? AND merged_into IS NULL", Number(memberId));
+  if (!res.meta.changes) throw new UserError("Early-access member not found.", 404);
+}
+__name(setStopped, "setStopped");
+async function memberProgress(ctx, memberId) {
+  const m = (await members(ctx)).find((x) => x.id === Number(memberId));
+  if (!m) return null;
+  const steps = await all(ctx.env, "SELECT * FROM ea_sequence_steps ORDER BY position, id");
+  const sends = await all(ctx.env, "SELECT step_id, member_id, sent_at FROM ea_sequence_sends WHERE member_id = ?", m.id);
+  const next = m.out ? null : nextFor(m, steps.filter((s) => s.active), sends);
+  return {
+    out: m.out,
+    sent: sends.map((x) => ({ at: x.sent_at, subject: steps.find((s) => s.id === x.step_id)?.subject || "(an email since deleted)" })),
+    next: next ? { position: next.step.position, subject: next.step.subject, due_at: iso(next.due_at) } : null
+  };
+}
+__name(memberProgress, "memberProgress");
 
 // src/routes/admin.js
 init_db();
@@ -38774,99 +39697,278 @@ __name(requireAccess, "requireAccess");
 // src/routes/admin.js
 init_common();
 
+// src/core/decisions.js
+init_db();
+init_common();
+var DECIDED = "d.status IN ('resolved', 'awaiting_return')";
+async function decidedRows(ctx) {
+  return all(ctx.env, `
+    SELECT d.*, o.ref AS order_ref, o.amount AS order_amount, o.delivered_at, o.inspection_ends_at, dl.inspection_hours,
+      (SELECT COUNT(*) FROM deal_photos p WHERE p.deal_id = o.deal_id) AS listing_photos,
+      (SELECT COUNT(*) FROM dispatch_photos p WHERE p.order_id = o.id) AS dispatch_photos,
+      (SELECT COUNT(*) FROM dispute_photos p WHERE p.dispute_id = d.id AND p.statement_id IS NULL) AS report_photos,
+      (SELECT COUNT(*) FROM dispute_photos p WHERE p.dispute_id = d.id AND p.flags IS NOT NULL AND p.flags NOT IN ('', '[]')) AS flagged_photos,
+      (SELECT COUNT(*) FROM dispute_statements s WHERE s.dispute_id = d.id) AS statements,
+      (SELECT MIN(e.created_at) FROM order_events e WHERE e.order_id = o.id AND e.type IN ('dispute_resolved', 'dispute_decided_after_return')) AS decided_at
+    FROM disputes d JOIN orders o ON o.id = d.order_id JOIN deals dl ON dl.id = o.deal_id
+    WHERE ${DECIDED} ORDER BY d.id`);
+}
+__name(decidedRows, "decidedRows");
+var naira = /* @__PURE__ */ __name((k) => k == null ? "" : (k / 100).toFixed(2), "naira");
+var outcomeOf = /* @__PURE__ */ __name((d) => d.buyer_refund > 0 && d.seller_payout > 0 ? "split" : d.buyer_refund > 0 ? "refund" : d.seller_payout > 0 ? "payout" : "nothing_moved", "outcomeOf");
+var LOG_COLUMNS = [
+  "case_ref",
+  "order_ref",
+  "opened_at",
+  "decided_at",
+  "hours_to_decide",
+  "opened_by",
+  "reason_code",
+  "reason",
+  "parcel_location",
+  "order_amount_naira",
+  "inspection_hours",
+  "listing_photos",
+  "dispatch_photos",
+  "report_photos",
+  "flagged_photos",
+  "statements",
+  "finding_code",
+  "finding",
+  "fault",
+  "outcome",
+  "buyer_refund_naira",
+  "seller_payout_naira",
+  "seller_charge_naira",
+  "dispute_fee_naira",
+  "automatable",
+  "decided_by",
+  "status",
+  "decision_note"
+];
+async function decisionLog(ctx) {
+  return (await decidedRows(ctx)).map((d) => {
+    const decidedAt = d.decided_at || d.resolved_at;
+    return {
+      case_ref: caseRef({ ref: d.order_ref }, d),
+      order_ref: d.order_ref,
+      opened_at: d.created_at,
+      decided_at: decidedAt || "",
+      hours_to_decide: decidedAt ? Math.round((new Date(decidedAt) - new Date(d.created_at)) / 36e5 * 10) / 10 : "",
+      opened_by: d.opened_by,
+      reason_code: d.category,
+      reason: DISPUTE_CATEGORIES[d.category] || d.category,
+      parcel_location: d.parcel_location || "",
+      order_amount_naira: naira(d.order_amount),
+      inspection_hours: d.inspection_hours,
+      listing_photos: d.listing_photos,
+      dispatch_photos: d.dispatch_photos,
+      report_photos: d.report_photos,
+      flagged_photos: d.flagged_photos,
+      statements: d.statements,
+      finding_code: d.finding || "",
+      finding: d.finding ? FINDINGS[d.finding] || d.finding : "(not recorded)",
+      fault: d.fault || "",
+      outcome: outcomeOf(d),
+      buyer_refund_naira: naira(d.buyer_refund),
+      seller_payout_naira: naira(d.seller_payout),
+      seller_charge_naira: naira(d.seller_charge),
+      dispute_fee_naira: naira(d.dispute_fee),
+      automatable: d.automatable == null ? "" : d.automatable ? "yes" : "no",
+      decided_by: d.decided_by || "",
+      status: d.status,
+      decision_note: d.resolution_note || ""
+    };
+  });
+}
+__name(decisionLog, "decisionLog");
+var cell = /* @__PURE__ */ __name((v) => {
+  const s = String(v ?? "");
+  const safe = /^[=+\-@]/.test(s) && !/^-?\d/.test(s) ? `'${s}` : s;
+  return /[",\n\r]/.test(safe) ? `"${safe.replace(/"/g, '""')}"` : safe;
+}, "cell");
+async function decisionLogCsv(ctx) {
+  const rows = await decisionLog(ctx);
+  const body = [LOG_COLUMNS.join(","), ...rows.map((r) => LOG_COLUMNS.map((c) => cell(r[c])).join(","))].join("\r\n");
+  return new Response(`\uFEFF${body}\r
+`, {
+    headers: {
+      "Content-Type": "text/csv; charset=utf-8",
+      "Content-Disposition": `attachment; filename="trustgap-dispute-decisions-${ctx.now().toISOString().slice(0, 10)}.csv"`,
+      "Cache-Control": "no-store"
+    }
+  });
+}
+__name(decisionLogCsv, "decisionLogCsv");
+var RULE_MIN_DECISIONS = 20;
+var RULE_CONSISTENCY = 0.95;
+async function decisionPatterns(ctx) {
+  const groups = /* @__PURE__ */ new Map();
+  for (const r of await decisionLog(ctx)) {
+    if (!r.finding_code) continue;
+    const key2 = `${r.reason_code}|${r.finding_code}`;
+    const g = groups.get(key2) || { reason_code: r.reason_code, reason: r.reason, finding_code: r.finding_code, finding: r.finding, decisions: 0, endings: /* @__PURE__ */ new Map(), automatable_yes: 0 };
+    g.decisions++;
+    const ending = `${r.fault || "none"}|${r.outcome}`;
+    g.endings.set(ending, (g.endings.get(ending) || 0) + 1);
+    if (r.automatable === "yes") g.automatable_yes++;
+    groups.set(key2, g);
+  }
+  const patterns = [...groups.values()].map((g) => {
+    const [ending, count2] = [...g.endings.entries()].sort((a, b) => b[1] - a[1])[0];
+    const [fault, outcome] = ending.split("|");
+    const consistency = count2 / g.decisions;
+    return {
+      reason_code: g.reason_code,
+      reason: g.reason,
+      finding_code: g.finding_code,
+      finding: g.finding,
+      decisions: g.decisions,
+      usual_fault: fault,
+      usual_outcome: outcome,
+      consistency: Math.round(consistency * 1e3) / 1e3,
+      automatable_share: Math.round(g.automatable_yes / g.decisions * 1e3) / 1e3,
+      rule_candidate: g.decisions >= RULE_MIN_DECISIONS && consistency >= RULE_CONSISTENCY
+    };
+  }).sort((a, b) => b.decisions - a.decisions);
+  const total = (await all(ctx.env, `SELECT COUNT(*) AS n, SUM(CASE WHEN d.finding IS NULL THEN 1 ELSE 0 END) AS unlogged FROM disputes d WHERE ${DECIDED}`))[0];
+  return { decided: total.n || 0, without_finding: total.unlogged || 0, min_decisions: RULE_MIN_DECISIONS, consistency_needed: RULE_CONSISTENCY, patterns };
+}
+__name(decisionPatterns, "decisionPatterns");
+
 // src/core/jobs.js
 init_db();
 init_common();
 async function runJobs(ctx) {
   const now = iso(ctx.now());
-  const result = { expired: 0, cancelled: 0, released: 0, notShipped: 0, couriersChecked: 0, transfersSent: 0, transfersChecked: 0, resent: 0 };
-  result.expired = (await run(ctx.env, "UPDATE deals SET status = 'expired' WHERE status = 'open' AND expires_at <= ?", now)).meta.changes;
-  const photoCutoff = iso(new Date(ctx.now().getTime() - 30 * 24 * 36e5));
-  const unpaidPhotos = `deal_photos WHERE deal_id IN (
+  const result = { expired: 0, cancelled: 0, released: 0, notShipped: 0, couriersChecked: 0, transfersSent: 0, transfersChecked: 0, resent: 0, errors: [] };
+  const step = /* @__PURE__ */ __name(async (name, fn) => {
+    try {
+      await fn();
+    } catch (err) {
+      console.error("timer step failed", name, err.message);
+      result.errors.push(`${name}: ${err.message}`);
+    }
+  }, "step");
+  await step("sequence", async () => {
+    result.sequenceQueued = await runSequence(ctx);
+  });
+  await step("announcements", async () => {
+    result.announcementsSent = await sendQueued(ctx);
+  });
+  await step("expire links", async () => {
+    result.expired = (await run(ctx.env, "UPDATE deals SET status = 'expired' WHERE status = 'open' AND expires_at <= ?", now)).meta.changes;
+  });
+  await step("photos", async () => {
+    const photoCutoff = iso(new Date(ctx.now().getTime() - 30 * 24 * 36e5));
+    const unpaidPhotos = `deal_photos WHERE deal_id IN (
     SELECT d.id FROM deals d WHERE d.status IN ('expired', 'cancelled', 'replaced') AND d.created_at <= ?
       AND NOT EXISTS (SELECT 1 FROM orders o WHERE o.deal_id = d.id AND o.status NOT IN ('awaiting_payment', 'cancelled')))`;
-  const goneKeys = await photoKeys(ctx.env, `SELECT sha256, in_r2 FROM ${unpaidPhotos}`, photoCutoff);
-  result.photosDeleted = (await run(ctx.env, `DELETE FROM ${unpaidPhotos}`, photoCutoff)).meta.changes;
-  result.photosDroppedFromR2 = await dropUnusedPhotos(ctx.env, goneKeys);
-  result.photosMovedToR2 = await movePhotosToR2(ctx.env);
-  const staleBefore = iso(new Date(ctx.now().getTime() - ctx.config.paymentTimeoutMinutes * 2 * 6e4));
-  for (const o of await all(ctx.env, `SELECT * FROM orders o WHERE status = 'awaiting_payment' AND created_at <= ? AND payment_review IS NULL
+    const goneKeys = await photoKeys(ctx.env, `SELECT sha256, in_r2 FROM ${unpaidPhotos}`, photoCutoff);
+    result.photosDeleted = (await run(ctx.env, `DELETE FROM ${unpaidPhotos}`, photoCutoff)).meta.changes;
+    result.photosDroppedFromR2 = await dropUnusedPhotos(ctx.env, goneKeys);
+    result.photosMovedToR2 = await movePhotosToR2(ctx.env);
+  });
+  await step("abandoned checkouts", async () => {
+    const staleBefore = iso(new Date(ctx.now().getTime() - ctx.config.paymentTimeoutMinutes * 2 * 6e4));
+    for (const o of await all(ctx.env, `SELECT * FROM orders o WHERE status = 'awaiting_payment' AND created_at <= ? AND payment_review IS NULL
       AND NOT EXISTS (SELECT 1 FROM transfer_accounts a WHERE a.order_id = o.id AND a.status = 'open' AND a.expires_at > ?) LIMIT 50`, staleBefore, now)) {
-    let fresh = await confirmPayment(ctx, o.tx_ref, "system");
-    for (const a of await all(ctx.env, "SELECT tx_ref FROM transfer_accounts WHERE order_id = ? AND status = 'open' AND tx_ref != ?", o.id, o.tx_ref)) {
-      fresh = await confirmPayment(ctx, a.tx_ref, "system") || fresh;
+      let fresh = await confirmPayment(ctx, o.tx_ref, "system");
+      for (const a of await all(ctx.env, "SELECT tx_ref FROM transfer_accounts WHERE order_id = ? AND status = 'open' AND tx_ref != ?", o.id, o.tx_ref)) {
+        fresh = await confirmPayment(ctx, a.tx_ref, "system") || fresh;
+      }
+      if (fresh.status === "awaiting_payment" && !fresh.payment_review && await transition(ctx, o.id, ["awaiting_payment"], { status: "cancelled", closed_at: now })) {
+        await logEvent(ctx, o.id, "system", "checkout_abandoned");
+        result.cancelled++;
+      }
     }
-    if (fresh.status === "awaiting_payment" && !fresh.payment_review && await transition(ctx, o.id, ["awaiting_payment"], { status: "cancelled", closed_at: now })) {
-      await logEvent(ctx, o.id, "system", "checkout_abandoned");
-      result.cancelled++;
-    }
-  }
-  result.transferAccountsChecked = await sweepTransferAccounts(ctx, confirmPayment);
-  if (ctx.payments.cancelUnpaid) {
+  });
+  await step("transfer accounts", async () => {
+    result.transferAccountsChecked = await sweepTransferAccounts(ctx, confirmPayment);
+  });
+  if (ctx.payments.cancelUnpaid) await step("cancel unpaid", async () => {
     const t = ctx.now().getTime();
     for (const o of await all(ctx.env, `SELECT * FROM orders WHERE status = 'cancelled' AND escrow_txn_id IS NOT NULL AND paid_at IS NULL
         AND closed_at <= ? AND closed_at > ? LIMIT 20`, iso(new Date(t - 3 * 36e5)), iso(new Date(t - 27 * 36e5)))) {
       if (await ctx.payments.cancelUnpaid(o)) await logEvent(ctx, o.id, "system", "escrowpay_cancelled");
     }
-  }
-  result.debtPaymentsChecked = await sweepDebtPayments(ctx);
-  result.announcementsSent = await sendQueued(ctx);
-  for (const o of await all(ctx.env, "SELECT * FROM orders WHERE status = 'delivered' AND inspection_ends_at <= ? LIMIT 50", now)) {
-    if (await releaseToSeller(ctx, o, "auto_released")) result.released++;
-  }
-  const overdueSince = iso(new Date(ctx.now().getTime() - ctx.config.deliveryOverdueDays * 864e5));
-  for (const o of await all(ctx.env, "SELECT * FROM orders WHERE status = 'shipping' AND COALESCE(dispatched_at, ship_by) <= ? LIMIT 50", overdueSince)) {
-    try {
-      await openDispute(ctx, o, { by: "system", category: "not_delivered", description: `Delivery wasn\u2019t confirmed within ${ctx.config.deliveryOverdueDays} days of dispatch.` });
-      result.deliveryOverdue = (result.deliveryOverdue || 0) + 1;
-    } catch (err) {
-      console.error("overdue delivery", o.ref, err.message);
+  });
+  await step("debt payments", async () => {
+    result.debtPaymentsChecked = await sweepDebtPayments(ctx);
+  });
+  await step("auto release", async () => {
+    for (const o of await all(ctx.env, "SELECT * FROM orders WHERE status = 'delivered' AND inspection_ends_at <= ? LIMIT 50", now)) {
+      if (await releaseToSeller(ctx, o, "auto_released")) result.released++;
     }
-  }
-  for (const o of await all(ctx.env, "SELECT * FROM orders WHERE status = 'paid' AND ship_by <= ? LIMIT 50", now)) {
-    await openDispute(ctx, o, { by: "system", category: "not_shipped", description: "The seller did not book pickup within the agreed time." });
-    result.notShipped++;
-  }
-  for (const o of await all(ctx.env, `SELECT * FROM orders o WHERE o.courier = ? AND o.delivery_ref IS NOT NULL AND (o.status = 'shipping'
+  });
+  await step("overdue deliveries", async () => {
+    const overdueSince = iso(new Date(ctx.now().getTime() - ctx.config.deliveryOverdueDays * 864e5));
+    for (const o of await all(ctx.env, "SELECT * FROM orders WHERE status = 'shipping' AND COALESCE(dispatched_at, ship_by) <= ? LIMIT 50", overdueSince)) {
+      try {
+        await openDispute(ctx, o, { by: "system", category: "not_delivered", description: `Delivery wasn\u2019t confirmed within ${ctx.config.deliveryOverdueDays} days of dispatch.` });
+        result.deliveryOverdue = (result.deliveryOverdue || 0) + 1;
+      } catch (err) {
+        console.error("overdue delivery", o.ref, err.message);
+      }
+    }
+  });
+  await step("not shipped", async () => {
+    for (const o of await all(ctx.env, "SELECT * FROM orders WHERE status = 'paid' AND ship_by <= ? LIMIT 50", now)) {
+      await openDispute(ctx, o, { by: "system", category: "not_shipped", description: "The seller did not book pickup within the agreed time." });
+      result.notShipped++;
+    }
+  });
+  await step("courier status", async () => {
+    for (const o of await all(ctx.env, `SELECT * FROM orders o WHERE o.courier = ? AND o.delivery_ref IS NOT NULL AND (o.status = 'shipping'
       OR (o.status = 'disputed' AND EXISTS (SELECT 1 FROM returns r WHERE r.order_id = o.id AND r.kind = 'door' AND r.status = 'with_rider'))) LIMIT 30`, ctx.logistics.name)) {
-    try {
-      if (await syncCourierStatus(ctx, o)) result.couriersChecked++;
-    } catch (err) {
-      console.error("courier status check failed", o.ref, err.message);
+      try {
+        if (await syncCourierStatus(ctx, o)) result.couriersChecked++;
+      } catch (err) {
+        console.error("courier status check failed", o.ref, err.message);
+      }
     }
-  }
-  for (const ret of await all(ctx.env, "SELECT * FROM returns WHERE kind = 'pickup' AND courier = ? AND delivery_ref IS NOT NULL AND status IN ('booked', 'picked_up', 'out_for_delivery', 'attempt_failed') LIMIT 30", ctx.logistics.name)) {
-    try {
-      if (await syncReturnStatus(ctx, ret)) result.couriersChecked++;
-    } catch (err) {
-      console.error("return status check failed", ret.id, err.message);
+    for (const ret of await all(ctx.env, "SELECT * FROM returns WHERE kind = 'pickup' AND courier = ? AND delivery_ref IS NOT NULL AND status IN ('booked', 'picked_up', 'out_for_delivery', 'attempt_failed') LIMIT 30", ctx.logistics.name)) {
+      try {
+        if (await syncReturnStatus(ctx, ret)) result.couriersChecked++;
+      } catch (err) {
+        console.error("return status check failed", ret.id, err.message);
+      }
     }
-  }
-  for (const l of await all(
-    ctx.env,
-    `SELECT id FROM ledger WHERE kind IN ('seller_payout', 'buyer_refund') AND status IN ('pending', 'unknown', 'failed')
+  });
+  await step("payouts", async () => {
+    for (const l of await all(
+      ctx.env,
+      `SELECT id FROM ledger WHERE kind IN ('seller_payout', 'buyer_refund') AND status IN ('pending', 'unknown', 'failed')
      AND (not_before IS NULL OR not_before <= ?) LIMIT 50`,
-    now
-  )) {
-    await sendTransfer(ctx, l.id);
-    result.transfersSent++;
-  }
-  const checkBefore = iso(new Date(ctx.now().getTime() - 30 * 6e4));
-  for (const l of await all(ctx.env, "SELECT transfer_ref, provider_ref FROM ledger WHERE status = 'submitted' AND created_at <= ? LIMIT 50", checkBefore)) {
-    await settleTransfer(ctx, { reference: l.transfer_ref, providerRef: l.provider_ref });
-    result.transfersChecked++;
-  }
-  for (const m of await all(ctx.env, "SELECT id FROM outbox WHERE status = 'failed' AND attempts < 5 LIMIT 50")) {
-    await deliver(ctx, m.id);
-    result.resent++;
-  }
-  await clearOldLimits(ctx);
-  await clearOldQuestions(ctx);
-  const dayAgo = iso(new Date(ctx.now().getTime() - 864e5));
-  await ctx.env.DB.batch([
-    ctx.env.DB.prepare("DELETE FROM sessions WHERE expires_at < ?").bind(now),
-    ctx.env.DB.prepare("DELETE FROM otps WHERE created_at < ?").bind(dayAgo)
-  ]);
+      now
+    )) {
+      await sendTransfer(ctx, l.id);
+      result.transfersSent++;
+    }
+  });
+  await step("transfer status", async () => {
+    const checkBefore = iso(new Date(ctx.now().getTime() - 30 * 6e4));
+    for (const l of await all(ctx.env, "SELECT transfer_ref, provider_ref FROM ledger WHERE status = 'submitted' AND created_at <= ? LIMIT 50", checkBefore)) {
+      await settleTransfer(ctx, { reference: l.transfer_ref, providerRef: l.provider_ref });
+      result.transfersChecked++;
+    }
+  });
+  await step("retry messages", async () => {
+    for (const m of await all(ctx.env, "SELECT id FROM outbox WHERE status = 'failed' AND attempts < 5 LIMIT 50")) {
+      await deliver(ctx, m.id);
+      result.resent++;
+    }
+  });
+  await step("clean up", async () => {
+    await clearOldLimits(ctx);
+    await clearOldQuestions(ctx);
+    const dayAgo = iso(new Date(ctx.now().getTime() - 864e5));
+    await ctx.env.DB.batch([
+      ctx.env.DB.prepare("DELETE FROM sessions WHERE expires_at < ?").bind(now),
+      ctx.env.DB.prepare("DELETE FROM otps WHERE created_at < ?").bind(dayAgo)
+    ]);
+  });
+  if (!result.errors.length) delete result.errors;
   return result;
 }
 __name(runJobs, "runJobs");
@@ -38970,7 +40072,7 @@ __name(settingsCheck, "settingsCheck");
 
 // src/providers/sheets.js
 init_db();
-var naira = /* @__PURE__ */ __name((kobo) => kobo == null ? "" : kobo / 100, "naira");
+var naira2 = /* @__PURE__ */ __name((kobo) => kobo == null ? "" : kobo / 100, "naira");
 var ROW_LIMIT = 5e3;
 var TABS = {
   Orders: {
@@ -39004,8 +40106,8 @@ var TABS = {
       o.buyer_name,
       o.buyer_phone,
       o.delivery_state || "",
-      naira(o.amount),
-      naira(o.seller_payout),
+      naira2(o.amount),
+      naira2(o.seller_payout),
       o.delivery_status,
       o.paid_at,
       o.delivered_at,
@@ -39028,7 +40130,7 @@ var TABS = {
       s.phone_verified_at ? "yes" : "no",
       s.identity_verified_at ? "yes" : "no",
       s.payout_bank_name || "",
-      naira(s.amount_owed),
+      naira2(s.amount_owed),
       s.suspended_at ? "yes" : "",
       s.created_at,
       s.marketing_opt_in_at || "",
@@ -39069,7 +40171,7 @@ var TABS = {
       r.status,
       r.courier || "",
       r.delivery_ref || "",
-      naira(r.cost),
+      naira2(r.cost),
       r.deadline_at || "",
       r.received_at || "",
       r.received_by || "",
@@ -39079,7 +40181,7 @@ var TABS = {
   "Debt payments": {
     sql: `SELECT p.*, s.business_name FROM debt_payments p JOIN sellers s ON s.id = p.seller_id ORDER BY p.id DESC LIMIT ${ROW_LIMIT}`,
     header: ["ID", "Seller", "Amount (\u20A6)", "Status", "Provider ref", "Started", "Paid at"],
-    row: /* @__PURE__ */ __name((p2) => [p2.id, p2.business_name, naira(p2.amount), p2.status, p2.provider_tx_id || "", p2.created_at, p2.paid_at || ""], "row")
+    row: /* @__PURE__ */ __name((p2) => [p2.id, p2.business_name, naira2(p2.amount), p2.status, p2.provider_tx_id || "", p2.created_at, p2.paid_at || ""], "row")
   },
   Disputes: {
     sql: `SELECT x.*, o.ref FROM disputes x JOIN orders o ON o.id = x.order_id ORDER BY x.id DESC LIMIT ${ROW_LIMIT}`,
@@ -39092,9 +40194,9 @@ var TABS = {
       x.opened_by,
       x.description,
       x.resolution_note || "",
-      naira(x.buyer_refund),
-      naira(x.seller_payout),
-      naira(x.seller_charge),
+      naira2(x.buyer_refund),
+      naira2(x.seller_payout),
+      naira2(x.seller_charge),
       x.created_at,
       x.resolved_at || ""
     ], "row")
@@ -39102,7 +40204,7 @@ var TABS = {
   Ledger: {
     sql: `SELECT l.*, o.ref FROM ledger l LEFT JOIN orders o ON o.id = l.order_id ORDER BY l.id DESC LIMIT ${ROW_LIMIT}`,
     header: ["ID", "Order", "Kind", "To", "Amount (\u20A6)", "Status", "Provider ref", "Created"],
-    row: /* @__PURE__ */ __name((l) => [l.id, l.ref, l.kind, l.counterparty, naira(l.amount), l.status, l.provider_ref || "", l.created_at], "row")
+    row: /* @__PURE__ */ __name((l) => [l.id, l.ref, l.kind, l.counterparty, naira2(l.amount), l.status, l.provider_ref || "", l.created_at], "row")
   }
 };
 function pemToDer(pem) {
@@ -39165,7 +40267,7 @@ async function syncSheets(ctx) {
       values: [
         ["TrustGap: read-only copy. Edits here are overwritten."],
         ["Last synced", ctx.now().toISOString()],
-        ["Money held for open orders (\u20A6)", naira(held.t)],
+        ["Money held for open orders (\u20A6)", naira2(held.t)],
         ["Open disputes", openDisputes.n]
       ]
     }
@@ -39321,6 +40423,9 @@ function adminRoutes(r) {
       transfer_accounts: await all(ctx.env, "SELECT bank_name, account_number, account_name, amount, status, expires_at, created_at FROM transfer_accounts WHERE order_id = ? ORDER BY id DESC", o.id),
       deal: d,
       photos: await dealPhotos(ctx, d),
+      // What the seller photographed going into the box, to compare with the listing and the buyer's photos.
+      dispatch_photos: await dispatchPhotoDetails(ctx, o.id),
+      findings: FINDINGS,
       seller: {
         id: s.id,
         business_name: s.business_name,
@@ -39357,6 +40462,8 @@ function adminRoutes(r) {
       messages: await all(ctx.env, "SELECT * FROM outbox WHERE order_id = ? ORDER BY id", o.id)
     };
   }, { cr: true }));
+  r.get("/api/admin/disputes/decisions.csv", admin(({ ctx }) => decisionLogCsv(ctx), { cr: true }));
+  r.get("/api/admin/disputes/patterns", admin(({ ctx }) => decisionPatterns(ctx), { cr: true }));
   r.post("/api/admin/disputes/:id/resolve", admin(async ({ ctx, params, body, who }) => ({ ok: true, ...await resolveDispute(ctx, Number(params.id), body, { by: who.actor }) }), { cr: true }));
   const adminReturn = /* @__PURE__ */ __name(async (ctx, id) => {
     const ret = await first(ctx.env, "SELECT * FROM returns WHERE id = ?", Number(id));
@@ -39413,6 +40520,7 @@ function adminRoutes(r) {
       ...dateRange(url, "s.created_at").args
     )).map(async (s) => ({ ...s, history: await sellerHistory(ctx, s.id) }))),
     top_referrers: await topReferrers(ctx),
+    top_buyer_inviters: await topBuyerInviters(ctx),
     top_early_inviters: await topEarlyInviters(ctx)
   }), { cr: true }));
   r.post("/api/admin/sellers/:id", admin(async ({ ctx, params, body, who }) => {
@@ -39539,6 +40647,21 @@ function adminRoutes(r) {
   r.get("/api/admin/assistant", admin(async ({ ctx }) => ({ enabled: ctx.config.assistant.enabled, model: ctx.config.assistant.model, questions: await recentQuestions(ctx) }), crm));
   r.get("/api/admin/buyer-checks", admin(async ({ ctx }) => ({ buyers: await lockedBuyers(ctx) }), crm));
   r.post("/api/admin/buyer-checks/reset", admin(({ ctx, body }) => resetBuyerChecks(ctx, body.phone), crm));
+  r.post("/api/admin/crm/import", admin(async ({ ctx, body }) => {
+    if (!await hit(ctx, "crm-import", 600, 86400)) throw new UserError("That\u2019s enough importing for today. Try again tomorrow.", 429);
+    return importMembers(ctx, body.rows, { dryRun: body.dry_run === true });
+  }));
+  r.post("/api/admin/crm/merge", admin(({ ctx, body, who }) => mergeContacts(ctx, body.keep, body.drop, who), crm));
+  r.post("/api/admin/crm/contact/sequence", admin(({ ctx, body, who }) => stopSequence(ctx, body.key, body.stop === true, who), crm));
+  r.get("/api/admin/crm/sequence", admin(({ ctx }) => sequenceOverview(ctx), crm));
+  r.post("/api/admin/crm/sequence/steps", admin(({ ctx, body, who }) => saveStep(ctx, null, body, who)));
+  r.post("/api/admin/crm/sequence/steps/:id", admin(({ ctx, params, body, who }) => saveStep(ctx, params.id, body, who)));
+  r.post("/api/admin/crm/sequence/steps/:id/delete", admin(({ ctx, params }) => deleteStep(ctx, params.id)));
+  r.post("/api/admin/crm/sequence/steps/:id/move", admin(({ ctx, params, body }) => moveStep(ctx, params.id, body.dir)));
+  r.post("/api/admin/crm/sequence/test", admin(async ({ ctx, body }) => {
+    if (!await hit(ctx, "ea-sequence-test", 20, 86400)) throw new UserError("That\u2019s 20 test emails today. Try again tomorrow.", 429);
+    return testStep(ctx, body);
+  }));
   r.post("/api/admin/crm/contact/early-access-grant", admin(({ ctx, body, who }) => grantEarlyAccess(ctx, body.key, who)));
   r.post("/api/admin/crm/group-email/preview", admin(({ ctx, body }) => previewGroupEmail(ctx, body)));
   r.post("/api/admin/crm/group-email", admin(async ({ ctx, body, who }) => {
@@ -39551,6 +40674,11 @@ function adminRoutes(r) {
     if (!await hit(ctx, "announce-send", 10, 86400)) throw new UserError("That\u2019s 10 announcements today. Try again tomorrow.", 429);
     return sendAnnouncement(ctx, body, who.actor);
   }, { cr: true }));
+  r.post("/api/admin/announcements/send-now", admin(async ({ ctx }) => {
+    const sent = await sendQueued(ctx);
+    const left = await first(ctx.env, "SELECT COUNT(*) n FROM outbox WHERE status = 'queued'");
+    return { sent, waiting: left.n };
+  }, { cr: true }));
   r.post("/api/admin/announcements/:id/stop", admin(async ({ ctx, params }) => stopAnnouncement(ctx, params.id), { cr: true }));
   r.post("/api/admin/sync-sheets", admin(async ({ ctx }) => ({ result: await syncSheets(ctx) })));
 }
@@ -39562,8 +40690,8 @@ init_http();
 
 // src/manual.js
 var MANUAL = {
-  updated: "2026-11-06",
-  // Fez delivery codes, Customer Relations Admin
+  updated: "2026-12-13",
+  // dispatch photos, decision log, buyer requests, profiles, receipts, security alerts
   sections: [
     {
       id: "start",
@@ -39581,7 +40709,8 @@ var MANUAL = {
 <h3>Words we use, and words we never use</h3>
 <ul>
 <li>Say: \u201Cpayment secured\u201D, \u201Cheld by TrustGap\u201D, \u201Creleased to the seller\u201D, \u201Crefunded to your account\u201D.</li>
-<li>Never say \u201Cescrow\u201D, \u201Cguaranteed\u201D or \u201Cinsured\u201D. TrustGap is not a bank and does not guarantee items or sellers. It runs a defined process.</li>
+<li>Never say \u201Cescrow\u201D, \u201Cguaranteed\u201D or \u201Cinsured\u201D. TrustGap is not a bank and does not vouch for items or sellers. It runs a defined process.</li>
+<li>A badge (\u201CVerified seller\u201D, \u201CTrusted seller\u201D, \u201CTop seller\u201D) means the seller\u2019s identity was checked and shows their record on TrustGap. It is not a promise about the seller or the item.</li>
 <li>Never promise an outcome (\u201Cyou will definitely get your money back\u201D). Say what the rules are and that TrustGap reviews the evidence.</li>
 </ul>`
     },
@@ -39592,18 +40721,19 @@ var MANUAL = {
 <table>
 <tr><th>Who</th><th>What they do</th></tr>
 <tr><td>Seller</td><td>Signs up, verifies their identity (NIN) and payout bank account, creates payment links, packs and hands the item to the courier.</td></tr>
-<tr><td>Buyer</td><td>Gets a link from the seller. No account. Reviews the deal, pays, gives the rider a PIN after checking the item, reports problems.</td></tr>
+<tr><td>Buyer</td><td>Gets a link from the seller, or starts the deal themselves with a buyer request. No account. Verifies their identity once, reviews the deal, pays, gives the rider a PIN after checking the item, reports problems.</td></tr>
 <tr><td>Rider / courier</td><td>Fez Delivery (or our own rider during the pilot). Collects from the seller, delivers, takes the buyer\u2019s PIN, brings returns back.</td></tr>
 <tr><td>Admin</td><td>Runs TrustGap: decides disputes, moves money, manages sellers, assigns your tasks.</td></tr>
 <tr><td>You (team)</td><td>Customer relations: contact, follow-up, evidence, explaining the process.</td></tr>
 </table>
 <h3>Partners behind the scenes</h3>
 <ul>
-<li><strong>EscrowPay</strong> (once switched on): the buyer\u2019s money is held at its partner bank, not in TrustGap\u2019s account, until TrustGap releases it to the seller or refunds the buyer. Bank transfer only, no card. Every buyer verifies once with their NIN or BVN and date of birth at checkout; every seller verifies with their NIN, or a registered business with its CAC number. Sellers verified before the switch verify once more.</li>
-<li><strong>Flutterwave</strong> (before EscrowPay): takes the buyer\u2019s payment and sends payouts and refunds. Its checkout page shows our registered business name, <em>Tubalcain Ads Enterprise</em>, not \u201CTrustGap\u201D. That is normal; reassure buyers it is us.</li>
-<li><strong>Monnify</strong> (before EscrowPay): checks a seller\u2019s NIN matches their name.</li>
+<li><strong>EscrowPay</strong>: the buyer\u2019s money is held at its partner bank, not in TrustGap\u2019s account, until TrustGap releases it to the seller or refunds the buyer. Bank transfer only, no card. Every buyer verifies once with their NIN or BVN and date of birth at checkout; every seller verifies with their NIN, or a registered business with its CAC number. Sellers verified before the switch verify once more.</li>
+<li><strong>Flutterwave</strong> (the earlier option, only if EscrowPay isn\u2019t in use): takes the buyer\u2019s payment and sends payouts and refunds. Its checkout page shows our registered business name, <em>Tubalcain Ads Enterprise</em>, not \u201CTrustGap\u201D. That is normal; reassure buyers it is us.</li>
+<li><strong>Monnify</strong> (the earlier option, only if EscrowPay isn\u2019t in use): checks a seller\u2019s NIN matches their name.</li>
 <li><strong>Fez Delivery</strong>: the courier. Each delivery and each return is a Fez order.</li>
-<li><strong>Make.com and KudiSMS</strong>: send our SMS and emails.</li>
+<li><strong>KudiSMS</strong> sends our SMS and <strong>Resend</strong> our emails (Make.com is the backup).</li>
+<li><strong>Cloudflare</strong> runs the website and the system. Its \u201CVerify you are human\u201D check sometimes appears when someone asks for a login code, starts a buyer request, pays or uses the chat. Most people never see it; if they do, they tap it once.</li>
 <li><strong>Google Sheets</strong>: a read-only copy of the data for reports. Changing the sheet changes nothing in the system.</li>
 </ul>`
     },
@@ -39612,17 +40742,25 @@ var MANUAL = {
       title: "A deal from start to finish",
       html: `
 <ol>
-<li><strong>Seller signs up.</strong> Name, business name, phone and email; ticks the Terms of Service and Seller Terms (required). Logs in with a code by SMS, no password. Adds a payout account in their own name and verifies their NIN.</li>
-<li><strong>Seller creates a link.</strong> Item, condition, price, 1 to 4 photos, the buyer\u2019s delivery address, parcel weight, who pays delivery and fees, how many days to hand it to the courier (1 to 7), and when the link expires (1, 6, 24 or 72 hours). They confirm in a pop-up that the item is in the condition described, and that if it isn\u2019t they pay both delivery trips. The deal amount is limited to \u20A6300,000 during the pilot.</li>
+<li><strong>Seller signs up.</strong> Name, business name, phone and email; ticks the Terms of Service and Seller Terms (required). Logs in with a code by SMS, no password. Adds a payout account in their own name and verifies their NIN (or, for a registered business, its CAC number). Business names that could pass for TrustGap or its staff are refused.</li>
+<li><strong>Seller creates a link.</strong> Item, condition, price, 1 to 4 photos, the buyer\u2019s delivery address, parcel weight, who pays delivery and fees, how many days to hand it to the courier (1 to 7), the inspection window (12 hours, 24 hours, 2 days or 3 days) and when the link expires (1, 6, 24 or 72 hours). They confirm in a pop-up that the item is in the condition described, and that if it isn\u2019t they pay both delivery trips. Deals go up to \u20A61,000,000; above that the seller contacts support (see Deal limit in the Glossary).</li>
 <li><strong>Buyer, step 1: review.</strong> The buyer sees the item, photos, seller, address, every fee and the rules. They must tick \u201CI agree to the Terms of Service\u2026\u201D and accept a pop-up: changing their mind or refusing a correct item costs twice the delivery fee (the naira amount is shown). Both are saved with the order.</li>
-<li><strong>Buyer, step 2: pay.</strong> Name, phone, email and a refund account in their own name (we check the name matches). They pay by bank transfer to an account number for that order only.</li>
+<li><strong>Buyer, step 2: pay.</strong> Name, phone, email and a refund account in their own name (we check the name matches). The first time, they verify their identity with their NIN or BVN and date of birth. They pay by bank transfer to an account number for that order only.</li>
 <li><strong>Payment secured.</strong> Both get an SMS. The buyer gets a 4-digit delivery PIN (SMS and tracking page). The seller must book pickup before the ship-by time.</li>
-<li><strong>Seller books pickup.</strong> They write a packing note (serial number, colour, size, what is in the box). That note is evidence later.</li>
+<li><strong>Seller books pickup.</strong> First they take 2 or 3 photos of the item and its packaging with the TrustGap camera (the <strong>dispatch photos</strong>), then write a packing note (serial number, colour, size, what is in the box). The photos and the note are evidence later.</li>
 <li><strong>Delivery.</strong> The buyer checks the item at the door, then gives the rider the PIN. That marks it delivered.</li>
-<li><strong>Inspection window</strong> (currently 24 hours) starts at delivery. The buyer can confirm everything is fine, or report a problem.</li>
+<li><strong>Inspection window</strong> (the one the seller chose; 24 hours unless they changed it) starts at delivery. Order pages show the expected release time. The buyer can confirm everything is fine, or report a problem.</li>
 <li><strong>Seller paid.</strong> When the buyer confirms or the window ends with no report, the payout is sent to the seller\u2019s account straight away. It usually arrives within minutes.</li>
 </ol>
-<p>If anyone asks \u201Cwhere is my money?\u201D, find the order and tell them which of these steps it is at.</p>`
+<p>If anyone asks \u201Cwhere is my money?\u201D, find the order and tell them which of these steps it is at.</p>
+<h3>Buyer requests (when switched on)</h3>
+<p>A buyer can also start the deal. On the request page they enter the item, the price they agreed, the delivery address, their refund account and their ID. They get two links by SMS: one to send to the seller and a private one to follow the request. The seller opens it, logs in (or signs up) and fills in the item; the address can\u2019t be changed. The buyer then gets the pay link by SMS. Only that buyer can pay it. A request stays open for 72 hours, and a buyer can have up to 5 open at once. A buyer can also start a request from a seller\u2019s trust profile (\u201CBuy from \u2026\u201D); the seller is then told by SMS.</p>
+<h3>Trust profiles and receipts (when switched on)</h3>
+<ul>
+<li><strong>Trust profile</strong>: a verified seller\u2019s public page at trustgap.co/s/&lt;name&gt;, with their approved photo, verified name, badge, record and last 6 receipts. No phone number or bank details. It always says \u201COnly pay me through a trustgap.co link.\u201D</li>
+<li><strong>Receipts</strong>: after a completed order with no dispute, the seller (once paid) and the buyer can share a receipt picture on their Status, with a code like TG-ABCDE-FGHJK. Anyone can check a code on the <em>Check a link</em> page or at trustgap.co/receipt.html. If the order was later refunded, the check says so.</li>
+<li><strong>Badges</strong>: \u201CVerified seller\u201D once verified; \u201CTrusted seller\u201D after 5 and \u201CTop seller\u201D after 25 completed orders of at least \u20A62,000 from different buyers, with few disputes decided against them.</li>
+</ul>`
     },
     {
       id: "statuses",
@@ -39633,7 +40771,7 @@ var MANUAL = {
 <tr><td>Awaiting payment</td><td>The buyer started paying but it hasn\u2019t been confirmed.</td><td>If they paid, it usually confirms within minutes. Checkouts not paid within about 2 hours are cancelled; the buyer can try again from the link if it hasn\u2019t expired.</td></tr>
 <tr><td>Paid</td><td>Money held. Waiting for the seller to book pickup.</td><td>Seller: book pickup before the ship-by time. Buyer: the seller has until that time.</td></tr>
 <tr><td>Shipping</td><td>With the courier.</td><td>Check the item before giving the PIN.</td></tr>
-<tr><td>Delivered</td><td>PIN given; inspection window running.</td><td>Report any problem before the window ends, with photos.</td></tr>
+<tr><td>Delivered</td><td>PIN given; inspection window running (12 hours to 3 days, as the seller chose).</td><td>Report any problem before the window ends, with photos.</td></tr>
 <tr><td>Disputed</td><td>A problem was reported, or the seller missed the ship-by time, or the parcel was refused or returned, or delivery wasn\u2019t confirmed within 7 days of dispatch. Money held.</td><td>TrustGap is reviewing. Collect their evidence for the admin.</td></tr>
 <tr><td>Completed</td><td>The seller has been paid (or paid part, after a decision).</td><td>Payout timing as above.</td></tr>
 <tr><td>Refunded</td><td>The buyer has been refunded (in full or in part).</td><td>Refunds go to the account they gave in step 2. Allow up to a working day after settlement.</td></tr>
@@ -39688,7 +40826,7 @@ var MANUAL = {
 <h3>What you do</h3>
 <ol>
 <li>Contact anyone not heard from yet (the order page lists them) and ask them to add their side on their page. Be neutral; don\u2019t take sides.</li>
-<li>Ask for evidence: live photos taken with the <strong>TrustGap camera</strong> (on the buyer\u2019s tracking page, and on the seller\u2019s order page for a return), the chat where the item was described, and the seller\u2019s packing photos or video.</li>
+<li>Ask for evidence: live photos taken with the <strong>TrustGap camera</strong> (on the buyer\u2019s tracking page, and on the seller\u2019s order page for a return) and the chat where the item was described. The seller\u2019s <strong>dispatch photos</strong> are already on the order page, under the packing note; older orders may have none, so ask the seller for their own packing photos or video.</li>
 <li>Write what you found in the task notes, with dates and who said what.</li>
 <li>Mark the task done and tell the admin it is ready to decide.</li>
 </ol>
@@ -39736,9 +40874,9 @@ var MANUAL = {
 <h3>Before you decide</h3>
 <ol>
 <li><strong>Read the report</strong>: the category, the buyer\u2019s description and their photos (tap to open full size).</li>
-<li><strong>Read the deal</strong>: the item description and condition, the seller\u2019s packing note, and the seller\u2019s condition pledge.</li>
+<li><strong>Read the deal</strong>: the item description, condition and listing photos, the seller\u2019s <strong>dispatch photos</strong> and packing note, and the seller\u2019s condition pledge. Compare the dispatch photos with the listing and with the buyer\u2019s photos: same item, same colour, same parts, no damage before it left?</li>
 <li><strong>Check delivery</strong>: when it was delivered, the courier\u2019s status, the rider\u2019s note if it was refused.</li>
-<li><strong>Hear the seller</strong>: ask for their packing photos or video and the chat where they described the item. Give them a fair chance to answer (a few hours, or a day if not urgent).</li>
+<li><strong>Hear the seller</strong>: ask for the chat where they described the item, and any extra packing photos or video. Give them a fair chance to answer (a few hours, or a day if not urgent).</li>
 <li><strong>Write down what you found</strong> in the task notes before deciding.</li>
 </ol>
 <h3>Reading the photo checks</h3>
@@ -39749,6 +40887,7 @@ var MANUAL = {
 <li><strong>\u26A0 No camera details</strong> or <strong>taken days earlier</strong>: possibly a screenshot, a forwarded picture or an old photo.</li>
 <li><strong>\u26A0 Looks like the seller\u2019s listing photo</strong> or <strong>a photo already sent</strong>: someone may be reusing a picture instead of showing the real item. Treat as a red flag.</li>
 </ul>
+<p>Dispatch photos get the same checks. A dispatch photo flagged as the seller\u2019s listing photo means they didn\u2019t photograph the real parcel: give it no weight.</p>
 <p>A warning isn\u2019t proof of lying, and a clean photo isn\u2019t proof of the truth. Weigh the photos with the packing note, the courier\u2019s records and what both sides say.</p>
 <h3>Choosing the outcome</h3>
 <table>
@@ -39767,6 +40906,13 @@ var MANUAL = {
 <li><strong>The courier</strong> (lost or damaged it in transit) or <strong>no one / both</strong>: no fee. Use \u201Cno one\u201D too when the buyer and seller agreed a solution between themselves.</li>
 </ul>
 <p>Enter the refund, payout and charge <em>before</em> the fee; the system applies it. The decision SMS tells both sides who was at fault and the fee.</p>
+<h3>The decision log: what the evidence showed</h3>
+<p>Every decision also asks two questions. They aren\u2019t sent to the buyer or seller; they build a record so TrustGap can see which kinds of case are always decided the same way.</p>
+<ul>
+<li><strong>What did the evidence show?</strong> Pick the closest from the list: what arrived matches the listing and dispatch photos; it differs from the listing; intact in the dispatch photos but damaged on arrival; damage already visible in the seller\u2019s own photos; fake or doesn\u2019t work; the courier record shows it wasn\u2019t delivered, or shows it was; not enough evidence from the person reporting; the evidence looks unreliable; the buyer changed their mind; the seller didn\u2019t ship in time; the buyer and seller agreed. The presets pick one for you; check it. Use \u201CSomething else\u201D only when nothing fits, and explain in the note.</li>
+<li><strong>Could a fixed rule have made this decision?</strong> Yes if the facts were clear and anyone following the rules would have decided the same (e.g. the seller never shipped). No if you had to weigh conflicting accounts or doubtful photos.</li>
+</ul>
+<p>Answer honestly: nothing is decided automatically from these answers.</p>
 <h3>The decision note</h3>
 <p>Both sides get it by SMS, so write it plainly: what the evidence showed and why these amounts. Example: \u201CThe buyer\u2019s photos show a torn sole on the left shoe, and the seller\u2019s packing note doesn\u2019t mention damage. Full refund; the seller pays both delivery trips.\u201D Never write anything rude, personal or a guess.</p>
 <h3>After you decide</h3>
@@ -39786,6 +40932,8 @@ var MANUAL = {
 <li><strong>Can\u2019t:</strong> unsuspend sellers, clear debts, raise deal limits, retry payouts or refunds, open the Ledger or settings, or change the Customer Relations Admin account. Bank account numbers show only the last 4 digits.</li>
 <li><strong>Alerts:</strong> every new dispute (from a buyer, seller, rider or courier) is texted to the Customer Relations Admin and the admin, with the case reference and a link. The admin also gets a text for every decision made by anyone else.</li>
 <li><strong>WhatsApp:</strong> each open dispute has <em>WhatsApp buyer</em> and <em>WhatsApp seller</em> buttons that open a chat with the first message typed in. Use the TrustGap WhatsApp Business number, not a personal one.</li>
+<li><strong>Profile photos</strong>: Admin \u2192 Sellers \u2192 <em>Profile photos to check</em>. Approve a seller\u2019s photo or logo, or decline it with a reason: another business\u2019s logo or someone else\u2019s photo; too blurry, dark or small; shows a phone number, account number or social handle; or not suitable for a public profile. The seller is told either way.</li>
+<li><strong>Dispute decision log</strong>: Admin \u2192 Orders shows how decisions group by report reason and finding, and offers a CSV download. A group marked as a possible rule is only a suggestion for the admin.</li>
 <li><strong>Customer relations members</strong> decide a dispute only with a \u201CDecide a dispute\u201D task, and only on orders up to \u20A6200,000. Bigger ones go to the Customer Relations Admin or the admin.</li>
 </ul>`
     },
@@ -39814,16 +40962,36 @@ var MANUAL = {
       title: "Common questions and how to answer",
       html: `
 <dl>
-<dt>\u201CThe payment page says Tubalcain Ads Enterprise. Is this a scam?\u201D</dt>
-<dd>No. Tubalcain Ads Enterprise is the registered business that runs TrustGap; Flutterwave shows the registered name. Only pay through the TrustGap link the seller sent.</dd>
+<dt>\u201CThe payment page or bank app says Tubalcain Ads Enterprise. Is this a scam?\u201D</dt>
+<dd>No. TrustGap is a trading name of Tubalcain Ads Enterprise, the registered business that runs it, and some payment screens show the registered name. Only pay through a trustgap.co link, to the account number shown on the TrustGap page for that order.</dd>
+<dt>\u201CIs this link real?\u201D / \u201CIs this receipt real?\u201D</dt>
+<dd>Send them to <strong>Check a link</strong> on trustgap.co (link-check.html). It reads the link without opening it, warns about lookalike addresses, and for a real pay or request link confirms with TrustGap that the deal exists. For a receipt, they paste the code or scan the QR code. Real links always start with https://trustgap.co. Never confirm a link just by looking at it in a chat.</dd>
+<dt>\u201CWhy can\u2019t I book the pickup?\u201D (seller)</dt>
+<dd>They need 2 photos of the item and its packaging first, taken with the TrustGap camera on the order page (the browser asks for camera permission once). If the camera won\u2019t open, they can choose photos from the phone, but those are marked as not taken live. The photos protect them if a buyer later says the item was wrong or damaged.</dd>
+<dt>\u201CI got a message that my payout account was changed\u201D or \u201C\u2026a new device logged in\u201D (seller)</dt>
+<dd>If it was them, nothing to do. If not, treat it as urgent: tell them not to share any login code, and pass it to the admin straight away so the account can be suspended while it\u2019s checked. Never change bank details for them.</dd>
+<dt>\u201CIt says Verify you are human\u201D / \u201CThe security check couldn\u2019t load.\u201D</dt>
+<dd>Tap the box once. If it won\u2019t load, try another browser, turn off a VPN or ad blocker, or switch between Wi-Fi and mobile data.</dd>
+<dt>\u201CMy profile photo was declined.\u201D (seller)</dt>
+<dd>The reason is in their notification. They can upload a new one in Settings (up to 5 times a day). Until one is approved, buyers see their initial.</dd>
+<dt>\u201CThe Ask TrustGap chat told me \u2026\u201D</dt>
+<dd>The chat bubble on the website is an automatic assistant. It can be wrong and it can\u2019t see orders. If what it said doesn\u2019t match the rules or the order page, go by the order page and this manual, and tell the admin so the assistant can be corrected.</dd>
 <dt>\u201CI\u2019ve paid. Where is my item?\u201D</dt>
 <dd>Check the order. If Paid: the seller has until the ship-by time to hand it to the courier, or the case comes to TrustGap. If Shipping: give the courier status.</dd>
 <dt>\u201CHow do invites and half-fee deals work?\u201D</dt>
-<dd>Each seller has an invite link in Settings (it also pops up on their dashboard after they log in). A seller who joins with it gets 50% off the TrustGap fee on their first 2 deals (\u201Chalf-fee deals\u201D). The inviter gets a half-fee deal when that seller completes their first protected deal (item \u20A610,000 or more, no dispute). Half-fee deals are used on the next link automatically (they can untick it), take 50% off the TrustGap fee (never the delivery), can\u2019t be combined with the early-access code, and expire after 90 days. Rewards are blocked for the same person (same bank account, identity or phone). After 5 successful invites a seller becomes a TrustGap Ambassador, and buyers see the badge.</dd>
+<dd>Each seller has an invite link in Settings (it also pops up on their dashboard after they log in). A seller who joins with it gets 50% off the TrustGap fee on their first 2 deals (\u201Chalf-fee deals\u201D). The inviter gets a half-fee deal when that seller completes their first protected deal (item \u20A610,000 or more, no dispute). Half-fee deals are used on the next link automatically (they can untick it), take 50% off the TrustGap fee (never the delivery), can\u2019t be combined with the early-access code, and expire after 90 days. Rewards are blocked for the same person (same bank account, identity or phone). After 5 successful invites a seller becomes a TrustGap Ambassador, and buyers see the badge. There is no monthly limit on rewards.</dd>
+<dt>\u201CI\u2019m a buyer. How do I earn rewards for inviting people?\u201D</dt>
+<dd>From the day after the EARLYGAP offer ends (28 February 2027). After a completed order, the buyer\u2019s tracking page shows their own code (TGB-XXXXXX) with \u201CInvite a buyer\u201D and \u201CInvite a seller\u201D buttons. A friend who types the code in \u201CHave a code?\u201D on their first TrustGap order gets 50% off their share of the TrustGap fee. A seller who signs up with the buyer\u2019s link gets 50% off their first 2 deals. When that friend\u2019s first deal completes (item \u20A610,000 or more, no dispute), the buyer earns 50% off their own share of the TrustGap fee on a later order: they type their own code when they pay. Each reward lasts 90 days; one code per order; no limit on how many they earn. No reward if the inviter was the buyer or seller on that deal. Admin \u2192 Sellers \u2192 \u201CTop buyer inviters\u201D.</dd>
 <dt>\u201CHow do early-access invites work?\u201D</dt>
 <dd>Everyone who joins the early-access list (or says yes at the end of the survey) gets an invite link. Friends who join with it are counted straight away. Rewards come after launch, for each friend who then uses TrustGap with a verified phone (a seller account or a paid order): a half-fee deal for sellers (up to 5), or one more use of EARLYGAP for buyers (up to 3). Seller rewards are added when the member signs up with the same phone number. Admin \u2192 Sellers shows the top early-access inviters.</dd>
 <dt>\u201CCan I use TrustGap before launch?\u201D</dt>
 <dd>Before launch, seller sign-up is by invitation (when SOFT_LAUNCH is on). The admin lets early-access members in one at a time from CRM \u2192 the member\u2019s page \u2192 \u201CLet in before launch\u201D; they get an SMS (and email) with the sign-up link and must sign up with the same phone number. Anyone else trying to sign up is pointed to the early-access list. Buyers never need an account: they can pay any seller\u2019s link.</dd>
+<dt>\u201CStop sending me the early-access emails.\u201D</dt>
+<dd>Every early-access email has a \u201CStop these emails\u201D link at the bottom. If they ask you instead, open their CRM contact page and tap \u201CStop sequence for this person\u201D. The emails also stop by themselves once they sign up as a seller or pay for an order.</dd>
+<dt>\u201CI got an SMS from TrustGap about early access. How do I stop them?\u201D</dt>
+<dd>Every early-access text has a \u201CStop\u201D link at the end: opening it and confirming stops all TrustGap news to that number and email. If they can\u2019t, open their CRM contact page and stop it for them, and tell the admin.</dd>
+<dt>Two CRM contacts for one early-access person</dt>
+<dd>Someone who gave a WhatsApp number once and only an email the next time can show up twice. CRM \u2192 Overview lists them under \u201CPossible duplicates\u201D. Check it\u2019s the same person (same name, close sign-up times), then tap Merge. Both invite codes keep working.</dd>
 <dt>\u201CWhen will my item arrive?\u201D</dt>
 <dd>The estimated delivery date is on their tracking page (and in their SMS). It comes from Fez\u2019s timelines: within the same state 1\u20132 days after pickup (up to 3 for remote areas), to another state 3\u20137 working days. It\u2019s an estimate, not a promise; during the festive season deliveries can take a little longer. If it\u2019s past the latest date, check the order with Fez and tell the admin.</dd>
 <dt>\u201CI didn\u2019t get / lost the Fez delivery code.\u201D</dt>
@@ -39838,6 +41006,8 @@ var MANUAL = {
 <dd>After the decision and, if the item is coming back, once the seller has it. Then it is sent straight away; it usually arrives the same day (banks can take up to 1\u20133 working days), back to the account they paid from or to the refund account they gave in step 2.</dd>
 <dt>\u201CWhen will I get paid?\u201D (seller)</dt>
 <dd>When the buyer confirms, or automatically when the inspection window ends with no problem reported. Then it is sent straight away and usually arrives within minutes (a bank can occasionally take up to a working day).</dd>
+<dt>\u201CThe seller didn\u2019t fill in my request.\u201D (buyer request)</dt>
+<dd>The request stays open for 72 hours. The buyer can send the seller the link again. Nothing has been paid yet, so nothing needs refunding.</dd>
 <dt>\u201CCan I cancel?\u201D (buyer, before dispatch)</dt>
 <dd>Take the details and pass to the admin. Once dispatched, they follow the refusal or return process instead.</dd>
 </dl>`
@@ -39855,6 +41025,7 @@ var MANUAL = {
 <li>Decide a dispute only with a \u201CDecide a dispute\u201D task for that order, and never one involving a friend, relative or a business you have a link to. If that happens, tell the admin and don\u2019t decide it.</li>
 <li>If a seller tells you their account is suspended: they can\u2019t create links, their open links don\u2019t take payments and their payouts are held until the admin lifts it. They should still send items buyers have already paid for. Only the admin suspends or unsuspends; pass questions to them.</li>
 <li><strong>Pass to the admin straight away</strong> if: someone threatens legal action or the police; you suspect fraud or a fake identity; someone asks to change bank details; a payment looks missing or doubled; anyone is in danger; a journalist or regulator contacts you.</li>
+<li>Never say a seller is safe because they have a badge, a trust profile or receipts. Say what TrustGap checked (identity) and that paying through the link is what protects the buyer.</li>
 <li>Marketing messages go only to people who ticked \u201CSend me TrustGap news and offers\u201D (the Marketing contacts tab). Never add anyone else.</li>
 </ul>`
     },
@@ -39881,9 +41052,14 @@ var MANUAL = {
 <dt>Deal link</dt><dd>The payment link a seller creates for one item and one buyer.</dd>
 <dt>Delivery PIN / delivery code</dt><dd>The code the buyer gives the rider after checking the item; it marks the order delivered. With Fez, Fez makes it and texts it to the buyer at dispatch (also on their tracking page). With our own riders, it\u2019s TrustGap\u2019s 4-digit PIN, sent when they pay.</dd>
 <dt>Return PIN / return code</dt><dd>The seller\u2019s code given to the rider when a returned item reaches them, after checking it. With Fez it\u2019s Fez\u2019s code for the return, texted to the seller and shown on their order page.</dd>
-<dt>Inspection window</dt><dd>Time after delivery (currently 24 hours) to report a hidden problem.</dd>
+<dt>Inspection window</dt><dd>Time after delivery to report a hidden problem: 12 hours, 24 hours (the usual), 2 days or 3 days, chosen by the seller and shown before the buyer pays.</dd>
 <dt>Ship-by time</dt><dd>The deadline for the seller to hand the item to the courier.</dd>
 <dt>Packing note</dt><dd>The seller\u2019s description of what they packed, written when booking pickup.</dd>
+<dt>Dispatch photos</dt><dd>The 2 or 3 photos of the item and its packaging the seller takes with the TrustGap camera before booking pickup.</dd>
+<dt>Finding</dt><dd>What the evidence showed in a dispute, chosen from a fixed list when deciding. Kept in the decision log.</dd>
+<dt>Buyer request</dt><dd>A deal started by the buyer: they enter the item and price, the seller fills it in, then the buyer pays.</dd>
+<dt>Trust profile</dt><dd>A verified seller\u2019s public page at trustgap.co/s/&lt;name&gt;.</dd>
+<dt>Receipt code</dt><dd>The code on a shared receipt (TG-ABCDE-FGHJK) that anyone can check on trustgap.co.</dd>
 <dt>Payout</dt><dd>The seller\u2019s money sent from our payment partner to their verified bank account, straight after release.</dd>
 <dt>Seller charge / debt</dt><dd>An amount a seller owes after losing a dispute. Paid on the dashboard or taken from the next payout.</dd>
 <dt>Dispute fee</dt><dd>Paid only by whoever is at fault when TrustGap decides a dispute: 4% of the item price, at least \u20A61,000 and at most \u20A615,000. Shown on the deal before anyone pays.</dd>
@@ -39910,7 +41086,7 @@ function teamRoutes(r) {
   r.post("/api/team/password", async ({ ctx, request, body }) => ({ staff: await changeOwnPassword(ctx, await requireStaff(ctx, request, { allowPasswordChange: true }), body) }));
   r.get("/api/team/announcements", async ({ ctx, request }) => {
     const staff = await requireStaff(ctx, request);
-    return { announcements: await bannersFor(ctx, "team", { person: { first_name: firstName(staff.name) } }) };
+    return { announcements: await bannersFor(ctx, "team", { person: { first_name: firstName2(staff.name) } }) };
   });
   r.get("/api/team/tasks", async ({ ctx, request }) => {
     const staff = await requireStaff(ctx, request);
@@ -39933,7 +41109,7 @@ function teamRoutes(r) {
     statuses: TASK_STATUSES,
     priorities: PRIORITIES,
     kinds: TASK_KINDS,
-    roles: who.role === "admin" ? ROLES2 : { customer_relations: ROLES2.customer_relations },
+    roles: who.role === "admin" ? ROLES3 : { customer_relations: ROLES3.customer_relations },
     team_dispute_cap: ctx.config.teamDisputeCapKobo,
     me: { role: who.role, id: who.staff?.id ?? null }
   })));
@@ -39979,6 +41155,7 @@ var index_default = {
       const url = new URL(request.url);
       const match = router.match(request.method, url.pathname.replace(/\/{2,}/g, "/"));
       if (!match) throw new UserError("Not found", 404);
+      if (!url.pathname.startsWith("/webhooks/")) await floodGuard(env, request);
       if (url.pathname !== "/api/health") await ensureSchema(env);
       const ctx = MINIMAL_CONTEXT.has(url.pathname) ? minimalContext(env, execCtx) : createContext(env, execCtx);
       await enforceLimits(ctx, request, request.method, url.pathname.replace(/\/{2,}/g, "/"));
