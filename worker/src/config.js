@@ -74,11 +74,25 @@ export function loadConfig(env) {
     maxIdentityAttempts: 3,
     // Largest deal a seller can create themselves; above it they contact support, and the admin can
     // raise the limit for that seller (Admin → Sellers).
+    // Cloudflare Turnstile (the "are you a person?" check) on login codes, buyer requests, checkout and
+    // the assistant: on once TURNSTILE_SECRET_KEY (a Secret) is set. TURNSTILE_SITE_KEY is public.
+    turnstile: {
+      secret: String(env.TURNSTILE_SECRET_KEY || '').trim(),
+      siteKey: String(env.TURNSTILE_SITE_KEY || '').trim(),
+    },
     // The assistant (chat bubble): on once ANTHROPIC_API_KEY is set (ASSISTANT = off switches it off).
     assistant: {
       enabled: Boolean(String(env.ANTHROPIC_API_KEY || '').trim()) && String(env.ASSISTANT || '').trim().toLowerCase() !== 'off',
       model: String(env.ASSISTANT_MODEL || 'claude-haiku-5-5').trim(),
       dailyLimit: Math.max(1, num(env.ASSISTANT_DAILY_LIMIT, 1500)),
+    },
+    // Google reviews: the "Leave a review" link everywhere; the home page shows reviews once
+    // GOOGLE_PLACES_API_KEY (secret) and GOOGLE_PLACE_ID are set.
+    googleReviews: {
+      reviewUrl: String(env.GOOGLE_REVIEW_URL || 'https://g.page/r/CdA_kBeEHhQSECE/review').trim(),
+      placeId: String(env.GOOGLE_PLACE_ID || '').trim(),
+      apiKey: String(env.GOOGLE_PLACES_API_KEY || '').trim(),
+      cacheMinutes: Math.max(0, num(env.GOOGLE_REVIEWS_CACHE_MINUTES, 60)),
     },
     maxDealKobo: num(env.MAX_DEAL_NAIRA, 1000000) * 100,
     // The item price must be at least this many times the delivery fee, so a buyer who refuses a
@@ -91,25 +105,51 @@ export function loadConfig(env) {
       otherStateKobo: num(env.DELIVERY_OTHER_STATE_NAIRA, 6000) * 100,
       vatPercent: num(env.DELIVERY_VAT_PERCENT, 7.5),
     },
-    // Early-access code: removes the TrustGap fee from one deal per seller account and one order per
+    // Early-access code: 50% off the TrustGap fee on one deal per seller account and one order per
     // buyer phone number, until the end date (inclusive, Lagos time) or until it has been used
     // PROMO_MAX_USES times. Leave PROMO_CODE empty to switch the offer off.
     promo: {
       code: String(env.PROMO_CODE ?? 'EARLYGAP').trim().toUpperCase(),
-      endsAt: env.PROMO_ENDS === '' ? null : new Date(`${env.PROMO_ENDS || '2027-01-31'}T23:59:59+01:00`),
+      endsAt: env.PROMO_ENDS === '' ? null : new Date(`${env.PROMO_ENDS || '2027-02-28'}T23:59:59+01:00`),
       maxUses: num(env.PROMO_MAX_USES, 1000),
     },
+    // Photos of the item and its packaging the seller must take before booking the courier (2 or 3;
+    // DISPATCH_PHOTOS = 0 switches the requirement off, the seller can still add up to 3).
+    dispatchPhotos: Math.min(3, Math.max(0, num(env.DISPATCH_PHOTOS, 2))),
     // The default inspection window on a new link; the seller can choose 12 hours to 3 days.
     inspectionHours: [12, 24, 48, 72].includes(num(env.INSPECTION_HOURS, 24)) ? num(env.INSPECTION_HOURS, 24) : 24,
     // Referrals (core/referrals.js). REFERRALS = "off" switches the programme off.
+    // Invite-only soft launch: with SOFT_LAUNCH = on, only early-access members the admin lets in can
+    // create a seller account (core/early-access.js). Turn it off at the public launch.
+    softLaunch: String(env.SOFT_LAUNCH || '').trim().toLowerCase() === 'on',
+    // Buyer-started deals (core/requests.js): BUYER_REQUESTS = on lets a buyer start a deal and send
+    // the seller a request link. Off by default.
+    buyerRequests: String(env.BUYER_REQUESTS || '').trim().toLowerCase() === 'on',
+    // Seller profile photos / logos, checked by the team before buyers see them (core/seller-photos.js).
+    sellerPhotos: String(env.SELLER_PHOTOS || '').trim().toLowerCase() === 'on',
+    // Status receipts for completed orders, and their public check page (core/receipts.js).
+    statusReceipts: String(env.STATUS_RECEIPTS || '').trim().toLowerCase() === 'on',
+    trustProfiles: String(env.TRUST_PROFILES || '').trim().toLowerCase() === 'on',
+    buyerReceipts: String(env.BUYER_RECEIPTS || '').trim().toLowerCase() === 'on',
+    // Early-access invites (core/early-access.js): rewards per friend who becomes a real user.
+    earlyAccess: { sellerCap: Math.max(0, num(env.EA_INVITE_SELLER_CAP, 5)), buyerCap: Math.max(0, num(env.EA_INVITE_BUYER_CAP, 3)) },
     referrals: {
       on: String(env.REFERRALS || 'on').trim().toLowerCase() !== 'off',
       welcomeDeals: num(env.REFERRAL_WELCOME_DEALS, 2),
       rewardDeals: num(env.REFERRAL_REWARD_DEALS, 1),
       minOrderKobo: num(env.REFERRAL_MIN_ORDER_NAIRA, 10000) * 100,
-      monthlyCap: num(env.REFERRAL_MONTHLY_CAP, 10),
       creditDays: num(env.REFERRAL_CREDIT_DAYS, 90),
       ambassadorAt: num(env.REFERRAL_AMBASSADOR_AT, 5),
+    },
+    // Buyer referrals (core/buyer-referrals.js): a buyer invites buyers or sellers with their code and earns
+    // 50% off their share of the TrustGap fee on a later order. Starts when EARLYGAP ends (PROMO_ENDS),
+    // or on BUYER_REFERRALS_START (YYYY-MM-DD). BUYER_REFERRALS = "off" switches it off.
+    buyerReferrals: {
+      on: String(env.BUYER_REFERRALS || 'on').trim().toLowerCase() !== 'off',
+      startsAt: /^\d{4}-\d{2}-\d{2}$/.test(String(env.BUYER_REFERRALS_START || '').trim())
+        ? new Date(`${String(env.BUYER_REFERRALS_START).trim()}T00:00:00+01:00`)
+        : env.PROMO_ENDS === '' ? null : new Date(new Date(`${env.PROMO_ENDS || '2027-02-28'}T23:59:59+01:00`).getTime() + 1000),
+      rewardDeals: num(env.BUYER_REFERRAL_REWARDS, 1),
     },
     // Delivery estimates (lib/eta.js), from the courier's timelines: same state 24-48 hours after pickup
     // (up to 72 for remote areas), another state 3-7 working days. ETA_BUSY_UNTIL (YYYY-MM-DD) shows a

@@ -1,17 +1,22 @@
+import { photosToReview, reviewSellerPhoto } from '../core/seller-photos.js';
 import { lockedBuyers, resetBuyerChecks } from '../core/buyers.js';
 import { clearTestData, testDataCounts } from '../core/testdata.js';
 import { recentQuestions } from '../assistant/assistant.js';
-import { crmDashboard, sellerPipeline, listContacts, contactDetail, addNote, setTags, addFollowUp, completeFollowUp, emailContact, previewGroupEmail, sendGroupEmail } from '../core/crm.js';
+import { sequenceOverview, saveStep, deleteStep, moveStep, testStep } from '../core/sequence.js';
+import { crmDashboard, sellerPipeline, listContacts, contactDetail, addNote, setTags, addFollowUp, completeFollowUp, emailContact, previewGroupEmail, sendGroupEmail, grantEarlyAccess, mergeContacts, stopSequence } from '../core/crm.js';
 import { topReferrers } from '../core/referrals.js';
+import { topBuyerInviters } from '../core/buyer-referrals.js';
+import { topEarlyInviters, importMembers } from '../core/early-access.js';
 import { deliveryEstimate } from '../lib/eta.js';
 import { first, all, update, insert } from '../lib/db.js';
 import { nairaToKobo, formatNaira } from '../lib/money.js';
 import { UserError, notFound } from '../lib/http.js';
 import { verifyLink } from '../lib/crypto.js';
 import { requireAccess } from '../core/access.js';
-import { DISPUTE_CATEGORIES, getOrder, getDeal, getSeller, trackUrl, iso, str } from '../core/common.js';
+import { DISPUTE_CATEGORIES, FINDINGS, getOrder, getDeal, getSeller, trackUrl, iso, str } from '../core/common.js';
 import { adminLogin, authenticate } from '../core/sellers.js';
-import { resolveDispute, sendTransfer, applyDeliveryUpdate, verifyDeliveryPin, syncCourierStatus, evidenceDetails, revealCourierCode, DELIVERY_LABELS } from '../core/orders.js';
+import { decisionLogCsv, decisionPatterns } from '../core/decisions.js';
+import { resolveDispute, dispatchPhotoDetails, sendTransfer, applyDeliveryUpdate, verifyDeliveryPin, syncCourierStatus, evidenceDetails, revealCourierCode, DELIVERY_LABELS } from '../core/orders.js';
 import { runJobs } from '../core/jobs.js';
 import { suspendSeller, unsuspendSeller, sellerHistory } from '../core/suspension.js';
 import { healthReport } from './public.js';
@@ -23,7 +28,7 @@ import { dealPhotos } from '../core/deals.js';
 import { syncSheets } from '../providers/sheets.js';
 import { hit } from '../lib/limits.js';
 import { resolvePaymentReview, reviewList } from '../core/transfers.js';
-import { previewAnnouncement, sendAnnouncement, testAnnouncement, listAnnouncements, stopAnnouncement, AUDIENCES, CHANNELS } from '../core/announcements.js';
+import { previewAnnouncement, sendAnnouncement, testAnnouncement, listAnnouncements, stopAnnouncement, sendQueued, AUDIENCES, CHANNELS } from '../core/announcements.js';
 import { alertPaymentDecision } from '../core/alerts.js';
 import { kudiConfigured, balance as kudiBalance, sendSms as kudiSend } from '../providers/notify/kudisms.js';
 import { saveBalance } from '../providers/notify/make.js';
@@ -182,6 +187,9 @@ export function adminRoutes(r) {
       transfer_accounts: await all(ctx.env, 'SELECT bank_name, account_number, account_name, amount, status, expires_at, created_at FROM transfer_accounts WHERE order_id = ? ORDER BY id DESC', o.id),
       deal: d,
       photos: await dealPhotos(ctx, d),
+      // What the seller photographed going into the box, to compare with the listing and the buyer's photos.
+      dispatch_photos: await dispatchPhotoDetails(ctx, o.id),
+      findings: FINDINGS,
       seller: {
         id: s.id, business_name: s.business_name, full_name: s.full_name, phone: s.phone, email: s.email,
         payout_bank_name: s.payout_bank_name,
@@ -209,6 +217,11 @@ export function adminRoutes(r) {
       messages: await all(ctx.env, 'SELECT * FROM outbox WHERE order_id = ? ORDER BY id', o.id),
     };
   }, { cr: true }));
+
+  // The decision log (core/decisions.js): every decided dispute as fixed fields, as a CSV file, and the
+  // patterns in it (which report + finding nearly always ends the same way).
+  r.get('/api/admin/disputes/decisions.csv', admin(({ ctx }) => decisionLogCsv(ctx), { cr: true }));
+  r.get('/api/admin/disputes/patterns', admin(({ ctx }) => decisionPatterns(ctx), { cr: true }));
 
   // The admin and the Customer Relations Admin decide any dispute, whatever the amount; recorded under their name.
   r.post('/api/admin/disputes/:id/resolve', admin(async ({ ctx, params, body, who }) =>
@@ -273,6 +286,8 @@ export function adminRoutes(r) {
       iso(ctx.now()), ...dateRange(url, 's.created_at').args,
     )).map(async (s) => ({ ...s, history: await sellerHistory(ctx, s.id) }))),
     top_referrers: await topReferrers(ctx),
+    top_buyer_inviters: await topBuyerInviters(ctx),
+    top_early_inviters: await topEarlyInviters(ctx),
   }), { cr: true }));
 
   r.post('/api/admin/sellers/:id', admin(async ({ ctx, params, body, who }) => {
@@ -304,6 +319,10 @@ export function adminRoutes(r) {
     await update(ctx.env, 'sellers', id, fields);
     return { ok: true };
   }, { cr: true }));
+
+  // Seller profile photos waiting to be checked (the admin and the Customer Relations Admin).
+  r.get('/api/admin/seller-photos', admin(({ ctx }) => photosToReview(ctx), { cr: true }));
+  r.post('/api/admin/seller-photos/:id', admin(({ ctx, params, body, who }) => reviewSellerPhoto(ctx, params.id, { approve: body.approve === true, reason: body.reason }, who), { cr: true }));
 
   r.get('/api/admin/outbox', admin(async ({ ctx, url }) => {
     const range = dateRange(url, 'm.created_at');
@@ -418,6 +437,24 @@ export function adminRoutes(r) {
   r.get('/api/admin/assistant', admin(async ({ ctx }) => ({ enabled: ctx.config.assistant.enabled, model: ctx.config.assistant.model, questions: await recentQuestions(ctx) }), crm));
   r.get('/api/admin/buyer-checks', admin(async ({ ctx }) => ({ buyers: await lockedBuyers(ctx) }), crm));
   r.post('/api/admin/buyer-checks/reset', admin(({ ctx, body }) => resetBuyerChecks(ctx, body.phone), crm));
+  // Soft launch: only the admin lets people in.
+  // Duplicates on the early-access list, and the email sequence (core/sequence.js).
+  r.post('/api/admin/crm/import', admin(async ({ ctx, body }) => {
+    if (!(await hit(ctx, 'crm-import', 600, 86_400))) throw new UserError('That’s enough importing for today. Try again tomorrow.', 429);
+    return importMembers(ctx, body.rows, { dryRun: body.dry_run === true });
+  }));
+  r.post('/api/admin/crm/merge', admin(({ ctx, body, who }) => mergeContacts(ctx, body.keep, body.drop, who), crm));
+  r.post('/api/admin/crm/contact/sequence', admin(({ ctx, body, who }) => stopSequence(ctx, body.key, body.stop === true, who), crm));
+  r.get('/api/admin/crm/sequence', admin(({ ctx }) => sequenceOverview(ctx), crm));
+  r.post('/api/admin/crm/sequence/steps', admin(({ ctx, body, who }) => saveStep(ctx, null, body, who)));
+  r.post('/api/admin/crm/sequence/steps/:id', admin(({ ctx, params, body, who }) => saveStep(ctx, params.id, body, who)));
+  r.post('/api/admin/crm/sequence/steps/:id/delete', admin(({ ctx, params }) => deleteStep(ctx, params.id)));
+  r.post('/api/admin/crm/sequence/steps/:id/move', admin(({ ctx, params, body }) => moveStep(ctx, params.id, body.dir)));
+  r.post('/api/admin/crm/sequence/test', admin(async ({ ctx, body }) => {
+    if (!(await hit(ctx, 'ea-sequence-test', 20, 86_400))) throw new UserError('That’s 20 test emails today. Try again tomorrow.', 429);
+    return testStep(ctx, body);
+  }));
+  r.post('/api/admin/crm/contact/early-access-grant', admin(({ ctx, body, who }) => grantEarlyAccess(ctx, body.key, who)));
   r.post('/api/admin/crm/group-email/preview', admin(({ ctx, body }) => previewGroupEmail(ctx, body)));
   r.post('/api/admin/crm/group-email', admin(async ({ ctx, body, who }) => {
     if (!(await hit(ctx, 'crm-group-email', 5, 86_400))) throw new UserError('That’s 5 group emails today. Try again tomorrow.', 429);
@@ -429,6 +466,12 @@ export function adminRoutes(r) {
   r.post('/api/admin/announcements', admin(async ({ ctx, body, who }) => {
     if (!(await hit(ctx, 'announce-send', 10, 86_400))) throw new UserError('That’s 10 announcements today. Try again tomorrow.', 429);
     return sendAnnouncement(ctx, body, who.actor);
+  }, { cr: true }));
+  // The next batch of waiting texts and emails now, without waiting for the 5-minute timer.
+  r.post('/api/admin/announcements/send-now', admin(async ({ ctx }) => {
+    const sent = await sendQueued(ctx);
+    const left = await first(ctx.env, "SELECT COUNT(*) n FROM outbox WHERE status = 'queued'");
+    return { sent, waiting: left.n };
   }, { cr: true }));
   r.post('/api/admin/announcements/:id/stop', admin(async ({ ctx, params }) => stopAnnouncement(ctx, params.id), { cr: true }));
   r.post('/api/admin/sync-sheets', admin(async ({ ctx }) => ({ result: await syncSheets(ctx) })));

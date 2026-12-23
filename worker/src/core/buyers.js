@@ -11,6 +11,28 @@ import { hit } from '../lib/limits.js';
 import { UserError, iso, str, sandboxName, normalisePhone } from './common.js';
 
 export const BUYER_ID_TYPES = { nin: 'NIN', bvn: 'BVN' };
+
+// The buyer's refund account: a real account, in their own name. Used at checkout and when a buyer
+// starts a request.
+export async function checkRefundAccount(ctx, { buyerName, bankCode, accountNumber }) {
+  bankCode = str(bankCode);
+  accountNumber = str(accountNumber);
+  if (!/^\d{10}$/.test(accountNumber)) throw new UserError('Refund account number must be 10 digits.');
+  const bank = (await ctx.payments.listBanks()).find((b) => b.code === bankCode);
+  if (!bank) throw new UserError('Choose the bank for refunds.');
+  let accountName;
+  try {
+    ({ accountName } = await ctx.payments.resolveAccount({ bankCode, accountNumber }));
+  } catch (err) {
+    throw new UserError(err.locked ? err.message : `Refund account: ${err.message}`, err.locked ? 503 : 400);
+  }
+  if (!sandboxName(ctx, accountName) && !namesMatch(buyerName, accountName)) {
+    throw new UserError(
+      `The refund account belongs to "${accountName}". Refunds can only go to an account in your own name. Use your own account, or enter your name exactly as your bank has it.`,
+    );
+  }
+  return { bankCode, accountNumber, bank, accountName };
+}
 const TRIES_PER_DAY = 3;
 
 // The buyer's EscrowPay party id for this order, verifying them first if this phone number is new.

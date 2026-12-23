@@ -12,7 +12,7 @@ import Anthropic from '@anthropic-ai/sdk';
 import { run, all } from '../lib/db.js';
 import { hit } from '../lib/limits.js';
 import { UserError, iso, str } from '../core/common.js';
-import { ASSISTANT_RULES, dealFacts } from './knowledge.js';
+import { ASSISTANT_RULES, BUYER_REQUEST_FACTS, RECEIPT_FACTS, BUYER_RECEIPT_FACTS, PROFILE_FACTS, dealFacts } from './knowledge.js';
 
 export const ACTIONS = ['ask_for_link', 'create_link', 'early_access', 'check', 'game', 'how', 'fees', 'support'];
 const VERDICTS = ['high', 'careful', 'clear'];
@@ -78,7 +78,7 @@ export async function askAssistant(ctx, body, { dealView } = {}) {
 
   const system = [{ type: 'text', text: ASSISTANT_RULES }];
   const where = { public: 'The person is on the TrustGap website.', seller: 'The person is a TrustGap seller, on their seller pages. Help them use TrustGap. You cannot see their orders, money or account.', buyer: 'The person is a buyer on their order tracking page. You cannot see their order.', deal: 'The person is a buyer looking at a TrustGap payment link, deciding whether to pay.' }[page];
-  system.push({ type: 'text', text: `${where}${dealView ? `\n\n${dealFacts(dealView)}` : ''}` });
+  system.push({ type: 'text', text: `${config.buyerRequests ? `${BUYER_REQUEST_FACTS}\n\n` : ''}${config.statusReceipts ? `${RECEIPT_FACTS}\n\n` : ''}${config.buyerReceipts ? `${BUYER_RECEIPT_FACTS}\n\n` : ''}${config.trustProfiles ? `${PROFILE_FACTS}\n\n` : ''}${where}${dealView ? `\n\n${dealFacts(dealView)}` : ''}` });
 
   const client = new Anthropic({
     apiKey: env.ANTHROPIC_API_KEY,

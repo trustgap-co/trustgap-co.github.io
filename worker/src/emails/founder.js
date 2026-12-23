@@ -1,8 +1,10 @@
-// Emails from the founder (Tubalcain M.): the welcome every new seller gets, and the welcome every
-// newsletter subscriber gets (tailored to buyer / seller / both). Built here as HTML (tables and inline
+// Emails from the founder (Tubalcain M.): the welcome every new seller gets, the welcome every
+// early-access member gets, and the welcome every newsletter subscriber gets (tailored to buyer / seller / both). Built here as HTML (tables and inline
 // styles, which every email app understands), with a plain-text version, and sent through the outbox
 // (Make.com sends the email; see SETUP.md for the one setting it needs).
-const NAVY = '#0B1B3D', INK = '#1F2A44', MUTED = '#4A5878', GOLD = '#F4B740', BG = '#F4F7FC', LINE = '#DCE3EF';
+const NAVY = '#0B1B3D', INK = '#1F2A44', MUTED = '#4A5878', BG = '#F4F7FC', LINE = '#DCE3EF';
+import { emailHeader } from './branded.js';
+
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 
 // The story, told the same way everywhere (paragraphs).
@@ -31,11 +33,10 @@ function layout(ctx, { preheader, heading, body, footer }) {
 <div style="display:none;max-height:0;overflow:hidden;opacity:0">${esc(preheader)}</div>
 <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="background:${BG}"><tr><td align="center" style="padding:24px 12px">
 <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="max-width:580px;background:#FFFFFF;border-radius:14px;overflow:hidden;border:1px solid ${LINE}">
-  <tr><td style="background:${NAVY};padding:20px 28px;font:700 24px Arial,Helvetica,sans-serif;color:#FFFFFF">Trust<span style="font-weight:400">Gap</span>
-    <span style="float:right;font:600 12px Arial,Helvetica,sans-serif;color:${GOLD};padding-top:8px">🔒 Payment secured</span></td></tr>
+${emailHeader(site, 'Payment secured')}
   <tr><td style="padding:28px 28px 8px">
     <table role="presentation" cellspacing="0" cellpadding="0" border="0"><tr>
-      <td style="padding-right:14px"><img src="${esc(site)}/assets/images/founder.png" width="64" height="64" alt="Tubalcain M., founder of TrustGap" style="display:block;border-radius:50%;border:3px solid ${GOLD}"></td>
+      <td style="padding-right:14px"><img src="${esc(site)}/assets/images/founder.png" width="64" height="64" alt="Tubalcain M., founder of TrustGap" style="display:block;border-radius:50%;border:3px solid #4F8FD6"></td>
       <td style="font:14px/20px Arial,Helvetica,sans-serif;color:${MUTED}"><strong style="color:${NAVY};font-size:15px">Tubalcain M.</strong><br>Founder, TrustGap</td></tr></table>
     <h1 style="margin:22px 0 14px;font:700 24px/31px Arial,Helvetica,sans-serif;color:${NAVY}">${esc(heading)}</h1>
     ${body}
@@ -114,5 +115,43 @@ export function newsletterWelcomeEmail(ctx, { firstName, role, optOutUrl }) {
   const text = [`Hi ${first},`, '', 'Thank you for joining the TrustGap newsletter: scam alerts, safe-trading tips and TrustGap news.', '',
     ...STORY.flatMap((s) => [s, '']), ...ctas.flatMap((c) => [`${c.title} ${c.text}`, c.href, '']),
     `Check a deal before you pay: ${site}/check.html`, '', 'With you,', 'Tubalcain M.', 'Founder, TrustGap', '', `Stop these emails: ${optOutUrl}`].join('\n');
+  return { subject, html, text };
+}
+
+// ---------------------------------------------------------------- early-access member
+
+export function earlyAccessWelcomeEmail(ctx, { firstName, role, code, inviteLink, sellerCap, buyerCap, optOutUrl }) {
+  const site = ctx.config.siteUrl, first = firstName || 'there';
+  const subject = `You’re on the TrustGap early-access list, ${first}`;
+  const forSeller = role !== 'buyer', forBuyer = role !== 'seller';
+  const rewards = [
+    ...(forSeller ? [['🏷️', 'As a seller', `a half-fee deal (50% off the TrustGap fee) for every friend who joins and then uses TrustGap, up to ${sellerCap}.`]] : []),
+    ...(forBuyer ? [['🛍️', 'As a buyer', `one more use of your early-access code for every friend who joins and then uses TrustGap, up to ${buyerCap}.`]] : []),
+  ];
+  const body = `${p(`Hi ${esc(first)},`)}
+    ${p('Thank you for joining the TrustGap early-access list. You’re one of the first people to believe in what we’re building, and that means a lot to me. Before we open, I want to tell you why TrustGap exists.')}
+    ${storyHtml()}
+    <h2 style="margin:22px 0 8px;font:700 18px Arial,Helvetica,sans-serif;color:${NAVY}">What early access gets you</h2>
+    ${bullets([
+      ['🎟️', 'Your early-access code: EARLYGAP', '50% off the TrustGap fee on your first deal. Sellers enter it when creating a link; buyers on step 1 of a seller’s link.'],
+      ['📣', 'You hear first', 'We’ll tell you the moment TrustGap opens, and some early members get in before everyone else.'],
+    ])}
+    <h2 style="margin:22px 0 8px;font:700 18px Arial,Helvetica,sans-serif;color:${NAVY}">Invite friends, earn rewards at launch</h2>
+    ${p(`Share your own invite link: <a href="${esc(inviteLink)}" style="color:#2350B0">${esc(inviteLink.replace(/^https?:\/\//, ''))}</a> (code <strong>${esc(code)}</strong>). You get:`)}
+    ${bullets(rewards)}
+    ${button(`https://wa.me/?text=${encodeURIComponent(`I just joined TrustGap's early access: safer WhatsApp and Instagram deals, where your payment is held until delivery. Join with my link and get 50% off the TrustGap fee on your first deal: ${inviteLink}`)}`, 'Share on WhatsApp')}
+    ${p(`While you wait: <a href="${esc(site)}/quiz.html" style="color:#2350B0">play Spot the Scam</a>, or <a href="${esc(site)}/check.html" style="color:#2350B0">check a deal</a> before you pay anyone online.`)}
+    ${p('If you have a question, or a story of your own about buying or selling online, just reply to this email. I read every message.')}`;
+  const html = layout(ctx, {
+    preheader: 'Why I built TrustGap, your early-access code and your invite link.',
+    heading: `Welcome to early access, ${first} 🚀`,
+    body,
+    footer: `You’re getting this because you joined the TrustGap early-access list.${optOutUrl ? ` <a href="${esc(optOutUrl)}" style="color:${MUTED}">Stop these emails</a>.` : ''}`,
+  });
+  const text = [`Hi ${first},`, '', 'Thank you for joining the TrustGap early-access list. Before we open, I want to tell you why TrustGap exists.', '',
+    ...STORY.flatMap((s) => [s, '']), 'Your early-access code: EARLYGAP (50% off the TrustGap fee on your first deal).', '',
+    `Invite friends with your link: ${inviteLink}`, ...rewards.map(([, t, d]) => `- ${t}: ${d}`), '',
+    'If you have a question, just reply to this email.', '', 'With you,', 'Tubalcain M.', 'Founder, TrustGap',
+    ...(optOutUrl ? ['', `Stop these emails: ${optOutUrl}`] : [])].join('\n');
   return { subject, html, text };
 }

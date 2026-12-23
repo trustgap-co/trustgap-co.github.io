@@ -1,8 +1,8 @@
 import { first, all, run, insert, update } from '../lib/db.js';
 import { hashPassword, checkPassword } from '../lib/crypto.js';
-import { UserError, iso, str, requireLength, normalisePhone, validEmail, getOrder, getDeal, getSeller, DISPUTE_CATEGORIES } from './common.js';
+import { UserError, iso, str, requireLength, normalisePhone, validEmail, getOrder, getDeal, getSeller, DISPUTE_CATEGORIES, FINDINGS } from './common.js';
 import { createSession, sendCode, consumeCode } from './sellers.js';
-import { DELIVERY_LABELS, resolveDispute, evidenceDetails } from './orders.js';
+import { DELIVERY_LABELS, resolveDispute, evidenceDetails, dispatchPhotoDetails } from './orders.js';
 import { activeReturn, returnView } from './returns.js';
 import { caseView } from './statements.js';
 
@@ -282,7 +282,7 @@ export async function teamOrderView(ctx, staff, orderId) {
   const o = await getOrder(ctx, Number(orderId));
   const d = await getDeal(ctx, o.deal_id);
   const s = await getSeller(ctx, o.seller_id);
-  const disputes = await all(ctx.env, 'SELECT id, opened_by, category, description, status, resolution_note, buyer_refund, seller_payout, seller_charge, decided_by, created_at FROM disputes WHERE order_id = ? ORDER BY id', o.id);
+  const disputes = await all(ctx.env, 'SELECT id, opened_by, category, description, status, resolution_note, buyer_refund, seller_payout, seller_charge, decided_by, fault, finding, automatable, created_at FROM disputes WHERE order_id = ? ORDER BY id', o.id);
   const decideTask = await decisionTask(ctx, staff, o.id);
   return {
     order: {
@@ -290,12 +290,14 @@ export async function teamOrderView(ctx, staff, orderId) {
       item_title: d.item_title, item_condition: d.item_condition, item_description: d.item_description, quantity: d.quantity,
       delivery_label: DELIVERY_LABELS[o.delivery_status] || o.delivery_status, courier: o.courier, delivery_ref: o.delivery_ref, courier_status: o.courier_status,
       ship_by: o.ship_by, delivered_at: o.delivered_at, inspection_ends_at: o.inspection_ends_at, packing_note: o.packing_note,
+      dispatch_photos: await dispatchPhotoDetails(ctx, o.id),
       buyer: { name: o.buyer_name, phone: o.buyer_phone, email: o.buyer_email, state: o.delivery_state, address: o.delivery_address },
       seller: { business_name: s.business_name, name: s.full_name, phone: s.phone, email: s.email, identity_verified: Boolean(s.identity_verified_at) },
     },
     disputes: await Promise.all(disputes.map(async (x) => ({ ...x, category_label: DISPUTE_CATEGORIES[x.category] || x.category, photos: await evidenceDetails(ctx, x.id),
       case: await caseView(ctx, await first(ctx.env, 'SELECT * FROM disputes WHERE id = ?', x.id)) }))),
     // Present only while she holds an open "Decide a dispute" task for this order: what the decision form needs.
+    findings: FINDINGS,
     decide: decideTask && {
       task_id: decideTask.id,
       dispute_id: disputes.find((x) => x.status === 'open')?.id,

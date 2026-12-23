@@ -8,7 +8,11 @@ import { nairaToKobo, splitCharges, platformFee, halfFee, formatNaira, deliveryP
 import { normaliseState } from '../lib/states.js';
 import { deliveryEstimate } from '../lib/eta.js';
 import { INSPECTION_OPTIONS } from './common.js';
+import { BADGE_MIN_ORDER_KOBO, badgeFor } from './badge.js';
+import { publicSellerPhoto } from './seller-photos.js';
+import { sellerProfileUrl } from './profiles.js';
 import { photoSource } from './templates.js';
+import { requestToFill, notifyBuyerDealReady, requestSummary } from './requests.js';
 import { UserError, CONDITIONS, EXPIRY_OPTIONS, iso, addHours, str, requireLength, getDeal, getSeller, identityOk } from './common.js';
 
 const PAYERS = ['buyer', 'seller', 'split'];
@@ -120,6 +124,12 @@ export async function createDeal(ctx, seller, input) {
     throw new UserError(`You owe ${formatNaira(seller.amount_owed)} from a past dispute. Settle it before creating new links.`);
   }
 
+  // Filling in a buyer's request: the buyer's delivery details are used exactly as they entered them.
+  const request = input.request ? await requestToFill(ctx, seller, input.request) : null;
+  if (request) {
+    input = { ...input, delivery_address: request.delivery_address, delivery_landmark: request.delivery_landmark, delivery_state: request.delivery_state };
+  }
+
   const itemTitle = requireLength(input.item_title, 'Item name', 3, 120);
   const itemDescription = requireLength(input.item_description, 'Description', 10, 1000);
   const itemCondition = str(input.item_condition);
@@ -160,6 +170,13 @@ export async function createDeal(ctx, seller, input) {
   const token = randomToken(12);
   const statements = [];
   let replacesId = null;
+  // A revised request deal stays the buyer's request deal.
+  const requestId = request?.id || replaced?.request_id || null;
+  if (request) {
+    // Claimed first, so two sellers can't both fill in the same request.
+    const claim = await stmt(ctx.env, "UPDATE deal_requests SET status = 'filled', seller_id = ?, filled_at = ? WHERE id = ? AND status = 'open'", seller.id, iso(now), request.id).run();
+    if (claim.meta.changes !== 1) throw new UserError('Another seller already filled in this request.', 409);
+  }
   if (replaced) {
     replacesId = replaced.id;
     statements.push(stmt(ctx.env, "UPDATE deals SET status = 'replaced' WHERE id = ? AND status = 'open'", replaced.id));
@@ -169,6 +186,7 @@ export async function createDeal(ctx, seller, input) {
       token,
       seller_id: seller.id,
       replaces_deal_id: replacesId,
+      request_id: requestId,
       template_id: source?.templateId || null,
       copied_from_deal_id: source?.copiedFrom || null,
       item_title: itemTitle,
@@ -216,21 +234,29 @@ export async function createDeal(ctx, seller, input) {
     token, i + 1, ph.mime, ph.data, ph.sha256, ph.bytes, ph.phash, iso(now))));
   if (copyPhotosFrom) {
     statements.push(stmt(ctx.env,
-      `INSERT INTO deal_photos (deal_id, position, mime, data, sha256, bytes, phash, created_at)
-       SELECT ${newDealId}, position, mime, data, sha256, bytes, phash, ? FROM deal_photos WHERE deal_id = ?`,
+      `INSERT INTO deal_photos (deal_id, position, mime, data, sha256, bytes, phash, in_r2, created_at)
+       SELECT ${newDealId}, position, mime, data, sha256, bytes, phash, in_r2, ? FROM deal_photos WHERE deal_id = ?`,
       token, iso(now), copyPhotosFrom.id));
   }
   if (sourcePhotos) {
     statements.push(stmt(ctx.env,
-      `INSERT INTO deal_photos (deal_id, position, mime, data, sha256, bytes, phash, created_at)
-       SELECT ${newDealId}, position, mime, data, sha256, bytes, phash, ? FROM ${sourcePhotos.from} WHERE ${sourcePhotos.where} = ?`,
+      `INSERT INTO deal_photos (deal_id, position, mime, data, sha256, bytes, phash, in_r2, created_at)
+       SELECT ${newDealId}, position, mime, data, sha256, bytes, phash, in_r2, ? FROM ${sourcePhotos.from} WHERE ${sourcePhotos.where} = ?`,
       token, iso(now), sourcePhotos.id));
   }
   if (source?.templateId) {
     statements.push(stmt(ctx.env, 'UPDATE deal_templates SET used_count = used_count + 1, last_used_at = ? WHERE id = ?', iso(now), source.templateId));
   }
-  await ctx.env.DB.batch(statements);
-  return first(ctx.env, 'SELECT * FROM deals WHERE token = ?', token);
+  if (requestId) statements.push(stmt(ctx.env, 'UPDATE deal_requests SET deal_id = (SELECT id FROM deals WHERE token = ?) WHERE id = ?', token, requestId));
+  try {
+    await ctx.env.DB.batch(statements);
+  } catch (err) {
+    if (request) await stmt(ctx.env, "UPDATE deal_requests SET status = 'open', seller_id = NULL, filled_at = NULL WHERE id = ? AND deal_id IS NULL", request.id).run();
+    throw err;
+  }
+  const deal = await first(ctx.env, 'SELECT * FROM deals WHERE token = ?', token);
+  if (requestId) await notifyBuyerDealReady(ctx, requestId, deal, { revised: !request });
+  return deal;
 }
 
 // Returns the deal with an up-to-date status, expiring it if its time has passed.
@@ -269,6 +295,12 @@ export const dealPhotoHashes = async (ctx, deal) => (await photoRows(ctx, deal))
 
 // The seller's record on TrustGap, shown to buyers before they pay: facts only, counted from orders.
 // "Decided against" counts disputes TrustGap found the seller at fault for.
+// The seller as a buyer sees them: name, verification, record and badge (never contact details).
+async function publicSeller(ctx, seller) {
+  const history = await sellerHistoryFor(ctx, seller);
+  return { business_name: seller.business_name, identity_verified: Boolean(seller.identity_verified_at), history, badge: badgeFor(ctx.config, seller, history), photo_url: await publicSellerPhoto(ctx, seller), profile_url: sellerProfileUrl(ctx, seller) };
+}
+
 export async function sellerHistoryFor(ctx, seller) {
   const n = (sql) => first(ctx.env, sql, seller.id).then((r) => r.n);
   return {
@@ -276,6 +308,12 @@ export async function sellerHistoryFor(ctx, seller) {
     links_created: await n('SELECT COUNT(*) n FROM deals WHERE seller_id = ?'),
     paid_orders: await n("SELECT COUNT(*) n FROM orders WHERE seller_id = ? AND paid_at IS NOT NULL AND status != 'duplicate_refunded'"),
     completed: await n("SELECT COUNT(*) n FROM orders WHERE seller_id = ? AND status = 'completed'"),
+    // What the badge counts: completed orders of at least BADGE_MIN_ORDER_KOBO, each buyer once (by
+    // their verified identity where there is one, else their phone), never the seller buying from
+    // themselves. So friends trading cheap items back and forth can't make a seller look trusted.
+    badge_orders: (await first(ctx.env, `SELECT COUNT(DISTINCT COALESCE(buyer_party_id, buyer_phone)) n FROM orders
+      WHERE seller_id = ? AND status = 'completed' AND amount >= ? AND buyer_phone != ? AND (buyer_party_id IS NULL OR buyer_party_id != ?)`,
+      seller.id, BADGE_MIN_ORDER_KOBO, seller.phone || '', seller.escrow_party_id || '')).n,
     disputes: await n('SELECT COUNT(*) n FROM disputes d JOIN orders o ON o.id = d.order_id WHERE o.seller_id = ?'),
     decided_against: await n("SELECT COUNT(*) n FROM disputes d JOIN orders o ON o.id = d.order_id WHERE o.seller_id = ? AND d.fault = 'seller'"),
     // A TrustGap Ambassador: brought in enough sellers who completed protected deals.
@@ -294,7 +332,7 @@ export async function publicDealView(ctx, deal) {
     token: deal.token,
     // A suspended seller's open links show as paused (no payments) rather than open.
     status: deal.status === 'open' && seller.suspended_at ? 'paused' : deal.status,
-    seller: { business_name: seller.business_name, identity_verified: Boolean(seller.identity_verified_at), history: await sellerHistoryFor(ctx, seller) },
+    seller: await publicSeller(ctx, seller),
     item_title: deal.item_title,
     item_description: deal.item_description,
     item_condition: deal.item_condition,
@@ -310,6 +348,8 @@ export async function publicDealView(ctx, deal) {
     expires_at: deal.expires_at,
     fee_payer: deal.fee_payer,
     promo_applied: Boolean(deal.promo_code),
+    // Made from a buyer's request: the buyer pays it with their own pay link, as they verified.
+    request: deal.request_id ? await requestSummary(ctx, deal.request_id) : null,
     promo_kind: deal.promo_code === FREE_DEAL_CODE ? 'free_deal' : deal.promo_code ? 'early_access' : null,
     price: {
       item: q.itemPrice,

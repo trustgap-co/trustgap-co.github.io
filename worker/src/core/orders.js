@@ -4,7 +4,9 @@ import { nairaToKobo, formatNaira, buyerPart, halfFee, refundFee, processingCost
 import { namesMatch } from '../lib/names.js';
 import { snapshotTerms } from '../lib/terms.js';
 import { refreshDeal, dealPhotoHashes } from './deals.js';
-import { checkPromo, buyerUsedPromo } from './promo.js';
+import { checkPromo, buyerPromoUses } from './promo.js';
+import { isBuyerCode, checkBuyerCode, buyerCodeFor, holdBuyerCode, rewardBuyerReferral } from './buyer-referrals.js';
+import { buyerCodeUses, verifyMember } from './early-access.js';
 import { parsePhotos, EVIDENCE_LINK_HOURS } from '../lib/photos.js';
 import { checkEvidence, describeFlags } from '../lib/evidence.js';
 import { addStatement, openCase } from './statements.js';
@@ -12,6 +14,7 @@ import { activeReturn, isOpenReturn, startDoorReturn, receiveReturn, bookPickupR
 import {
   UserError,
   DISPUTE_CATEGORIES,
+  FINDINGS,
   HELD_STATUSES,
   iso,
   addHours,
@@ -36,7 +39,8 @@ import { rewardReferral, FREE_DEAL_CODE } from './referrals.js';
 import { deliveryEstimate, estimateText } from '../lib/eta.js';
 import { alertNewDispute, alertDecision } from './alerts.js';
 import { openTransferAccount, flagPaymentReview } from './transfers.js';
-import { verifiedBuyer } from './buyers.js';
+import { verifiedBuyer, checkRefundAccount } from './buyers.js';
+import { requestForPayment } from './requests.js';
 
 // ---------------------------------------------------------------- buyer checkout
 
@@ -73,13 +77,15 @@ export async function startCheckout(ctx, deal, promoInput, { acknowledged = fals
 }
 
 // A buyer's early-access code takes 50% off their share of the TrustGap fee on this deal.
+// A buyer's invite code (TGB-...) does the same: a friend's code on their first order, or their own
+// code to use a reward they earned (core/buyer-referrals.js).
 async function buyerPromo(ctx, deal, input) {
-  const code = await checkPromo(ctx, input);
+  const code = isBuyerCode(input) ? await checkBuyerCode(ctx, input) : await checkPromo(ctx, input);
   if (!code) return null;
   if (deal.promo_code) throw new UserError('This link already has a reduced TrustGap fee. Keep your code for another deal.');
   const discount = halfFee(buyerPart(deal.fee_payer, deal.platform_fee));
   if (!discount) throw new UserError('The seller pays the TrustGap fee on this deal, so your code has nothing to reduce. Keep it for another deal.');
-  return { code, discount };
+  return { code, discount, kind: isBuyerCode(code) ? 'invite' : 'early_access' };
 }
 
 async function getCheckout(ctx, deal, checkoutId) {
@@ -93,30 +99,21 @@ async function getCheckout(ctx, deal, checkoutId) {
 export async function placeOrder(ctx, { deal, input }) {
   if ((await getSeller(ctx, deal.seller_id)).suspended_at) throw new UserError('This link isn’t available right now. Contact the seller.', 410);
   const checkout = await getCheckout(ctx, deal, input.checkout_id);
-  const buyerName = requireLength(input.buyer_name, 'Full name', 3, 100);
-  if (buyerName.split(/\s+/).length < 2) throw new UserError('Enter your full name (first and last name).');
-  const buyerPhone = normalisePhone(input.buyer_phone);
-  const buyerEmail = validEmail(input.buyer_email);
+  // A deal made from a buyer's request: only that buyer can pay it (with the private key from their
+  // pay link), as the person, refund account and identity they verified when they started it.
+  const request = deal.request_id ? await requestForPayment(ctx, deal, input.buyer_key) : null;
+  const buyerName = request ? request.buyer_name : requireLength(input.buyer_name, 'Full name', 3, 100);
+  if (!request && buyerName.split(/\s+/).length < 2) throw new UserError('Enter your full name (first and last name).');
+  const buyerPhone = request ? request.buyer_phone : normalisePhone(input.buyer_phone);
+  const buyerEmail = request ? request.buyer_email : validEmail(input.buyer_email);
   // A seller can't pay for their own link (fake sales, or moving money through TrustGap).
   const dealSeller = await getSeller(ctx, deal.seller_id);
   if (buyerPhone === dealSeller.phone) throw new UserError('This is your own payment link. A buyer has to pay for it with their own phone number.');
-  const bankCode = str(input.refund_bank_code);
-  const accountNumber = str(input.refund_account_number);
-  if (!/^\d{10}$/.test(accountNumber)) throw new UserError('Refund account number must be 10 digits.');
-  const bank = (await ctx.payments.listBanks()).find((b) => b.code === bankCode);
-  if (!bank) throw new UserError('Choose the bank for refunds.');
-
-  let accountName;
-  try {
-    ({ accountName } = await ctx.payments.resolveAccount({ bankCode, accountNumber }));
-  } catch (err) {
-    throw new UserError(err.locked ? err.message : `Refund account: ${err.message}`, err.locked ? 503 : 400);
-  }
-  if (!sandboxName(ctx, accountName) && !namesMatch(buyerName, accountName)) {
-    throw new UserError(
-      `The refund account belongs to "${accountName}". Refunds can only go to an account in your own name. Use your own account, or enter your name exactly as your bank has it.`,
-    );
-  }
+  const refund = request
+    ? { bankCode: request.refund_bank_code, bank: { name: request.refund_bank_name }, accountName: request.refund_account_name,
+      accountEnc: request.refund_account_enc, last4: request.refund_account_last4 }
+    : await checkRefundAccount(ctx, { buyerName, bankCode: input.refund_bank_code, accountNumber: input.refund_account_number });
+  const { bankCode, bank, accountName } = refund;
 
   // The address and every amount come from the link the buyer confirmed in step 1, never from
   // this request. A mismatch means the page is out of date.
@@ -133,15 +130,19 @@ export async function placeOrder(ctx, { deal, input }) {
   if (input.expected_total !== undefined && Number(input.expected_total) !== total) {
     throw new UserError(`This deal now costs ${formatNaira(total)}. Please go back to step 1 and check it again.`, 409);
   }
-  const promoCode = discount ? await checkPromo(ctx, money.promo_code) : deal.promo_code || null;
-  if (discount && (await buyerUsedPromo(ctx, buyerPhone, promoCode))) {
-    throw new UserError('This phone number has already used the early-access code. Go back to step 1 and remove it to continue.', 409);
+  const inviteUse = discount && isBuyerCode(money.promo_code) ? await buyerCodeFor(ctx, money.promo_code, buyerPhone) : null;
+  const promoCode = inviteUse ? inviteUse.code : discount ? await checkPromo(ctx, money.promo_code) : deal.promo_code || null;
+  if (discount && !inviteUse) {
+    const allowed = await buyerCodeUses(ctx, buyerPhone);
+    if ((await buyerPromoUses(ctx, buyerPhone, promoCode)) >= allowed) {
+      throw new UserError(`This phone number has already used the early-access code${allowed > 1 ? ` ${allowed} times (all the uses its invites earned)` : ''}. Go back to step 1 and remove it to continue.`, 409);
+    }
   }
 
   const fresh = await refreshDeal(ctx, await getDeal(ctx, deal.id));
   if (fresh.status !== 'open') throw new UserError('This link is no longer available.', 410);
   // Last, as it costs a fee: the buyer's one-time identity check (EscrowPay), or the one from before.
-  const buyerPartyId = await verifiedBuyer(ctx, { name: buyerName, phone: buyerPhone, email: buyerEmail, input });
+  const buyerPartyId = request?.buyer_party_id || await verifiedBuyer(ctx, { name: buyerName, phone: buyerPhone, email: buyerEmail, input });
   if (buyerPartyId && buyerPartyId === dealSeller.escrow_party_id) throw new UserError('This is your own payment link: the identity you verified is the seller’s. A buyer has to pay for it.');
   const id = await insert(ctx.env, 'orders', {
     ref: humanRef('TG'),
@@ -162,11 +163,11 @@ export async function placeOrder(ctx, { deal, input }) {
     promo_discount: discount,
     buyer_ack_at: terms.buyer_acknowledgement.at,
     buyer_terms_accepted_at: terms.terms_of_service.at,
-    buyer_marketing_opt_in_at: input.marketing_opt_in === true || input.marketing_opt_in === 'yes' ? iso(ctx.now()) : null,
+    buyer_marketing_opt_in_at: request ? request.marketing_opt_in_at : input.marketing_opt_in === true || input.marketing_opt_in === 'yes' ? iso(ctx.now()) : null,
     refund_bank_code: bankCode,
     refund_bank_name: bank.name,
-    refund_account_enc: await encrypt(accountNumber, ctx.config.appSecret),
-    refund_account_last4: accountNumber.slice(-4),
+    refund_account_enc: refund.accountEnc || await encrypt(refund.accountNumber, ctx.config.appSecret),
+    refund_account_last4: refund.last4 || refund.accountNumber.slice(-4),
     refund_account_name: accountName,
     terms_json: checkout.terms_json,
     terms_hash: checkout.terms_hash,
@@ -178,6 +179,7 @@ export async function placeOrder(ctx, { deal, input }) {
     created_at: iso(ctx.now()),
   });
   await logEvent(ctx, id, 'buyer', 'terms_accepted', { terms_hash: checkout.terms_hash });
+  if (inviteUse) await holdBuyerCode(ctx, inviteUse, buyerPhone, id);
   const order = await getOrder(ctx, id);
   // Bank transfer: an account number shown on the buyer's tracking page. Card: Flutterwave's checkout.
   if (input.pay_method === 'transfer' || !ctx.config.cardPayments) {
@@ -284,6 +286,8 @@ export async function markPaid(ctx, order, v, actor, { txRef = null, extra = 0, 
     throw err;
   }
   if (!won) return getOrder(ctx, order.id);
+  // A paying buyer is a real user: counts for whoever invited them to early access.
+  try { await verifyMember(ctx, order.buyer_phone); } catch (err) { console.error('early-access verify', err.message); }
   if (extra > 0) {
     await sendPendingTransfers(ctx, order.id);
     await ctx.notify.send({ orderId: order.id, event: 'overpayment_refund', phone: order.buyer_phone,
@@ -356,22 +360,42 @@ export async function saveCourierCode(ctx, table, row, code) {
 
 // ---------------------------------------------------------------- delivery
 
-export async function bookPickup(ctx, seller, orderId, packingNote) {
+// Photos of the item and its packaging, taken before the courier is booked: what went into the box.
+export const MAX_DISPATCH_PHOTOS = 3;
+
+export async function bookPickup(ctx, seller, orderId, packingNote, photoInput = []) {
   const order = await first(ctx.env, 'SELECT * FROM orders WHERE id = ? AND seller_id = ?', orderId, seller.id);
   if (!order) throw new UserError('Order not found.', 404);
   const note = str(packingNote).slice(0, 500);
   if (note.length < 5) {
     throw new UserError('Add a short packing note (serial number, colour, what is in the box). It is your evidence if there is a dispute.');
   }
+  const min = ctx.config.dispatchPhotos;
+  const parsed = await parsePhotos(photoInput, MAX_DISPATCH_PHOTOS);
+  if (parsed.length < min) {
+    throw new UserError(`Take ${min === 1 ? 'a photo' : `at least ${min} photos`} of the item and its packaging before booking the courier. They are your evidence if the buyer reports a problem.`);
+  }
+  if (order.status !== 'paid') throw new UserError('Pickup can only be booked for a paid order that has not shipped.');
+  // Checked like dispute evidence: camera stamp, and whether a photo is just the listing photo again.
+  const photos = await checkEvidence(ctx, order, parsed, {
+    listing: await all(ctx.env, 'SELECT position, phash FROM deal_photos WHERE deal_id = ? AND phash IS NOT NULL', order.deal_id),
+  });
   if (fakePaymentRealCourier(ctx)) throw new UserError(FAKE_PAYMENT_REAL_COURIER);
   const deal = await getDeal(ctx, order.deal_id);
-  // Claim the order first so a double-click can't book two couriers.
+  // Claim the order first so a double-click can't book two couriers. The photos are saved in the same
+  // step (replacing any from an earlier attempt whose courier booking failed).
   const won = await transition(ctx, order.id, ['paid'], {
     status: 'shipping',
     delivery_status: 'booking',
     packing_note: note,
     dispatched_at: iso(ctx.now()),
-  });
+  }, (h) => [
+    h.sql('DELETE FROM dispatch_photos WHERE order_id = ?', order.id),
+    ...photos.map((p, i) => h.insert('dispatch_photos', {
+      order_id: order.id, position: i + 1, mime: p.mime, data: p.data, sha256: p.sha256, bytes: p.bytes, source: p.source,
+      stamp_code: p.stamp_code, captured_at: p.captured_at, phash: p.phash, flags: JSON.stringify(p.flags || []), created_at: iso(ctx.now()),
+    })),
+  ]);
   if (!won) throw new UserError('Pickup can only be booked for a paid order that has not shipped.');
   let booking;
   try {
@@ -391,7 +415,7 @@ export async function bookPickup(ctx, seller, orderId, packingNote) {
     ledgerInsert('delivery_cost', courierCost, ctx.logistics.name),
     ...(margin > 0 ? [ledgerInsert('delivery_margin', margin, 'trustgap')] : []),
   ]);
-  await logEvent(ctx, order.id, 'seller', 'pickup_booked', { delivery_ref: booking.deliveryRef, packing_note: note });
+  await logEvent(ctx, order.id, 'seller', 'pickup_booked', { delivery_ref: booking.deliveryRef, packing_note: note, photos: photos.length });
   await ctx.notify.send({
     orderId: order.id,
     event: 'pickup_booked',
@@ -462,12 +486,18 @@ async function deliveryNotice(ctx, order, stage, reason = '') {
 
 export async function verifyDeliveryPin(ctx, order, pin, actor) {
   if (order.status !== 'shipping') throw new UserError('This order is not out for delivery.');
-  if (order.pin_attempts >= ctx.config.pinMaxAttempts) throw new UserError('Too many wrong PINs. Contact TrustGap support to continue.');
+  // Take an attempt before checking, in one statement, so guesses sent at the same moment can't
+  // all get past the limit (a read-then-add count could be raced by a burst of requests).
+  const max = ctx.config.pinMaxAttempts;
+  const took = await run(ctx.env, 'UPDATE orders SET pin_attempts = pin_attempts + 1 WHERE id = ? AND pin_attempts < ?', order.id, max);
+  if (!took.meta?.changes) throw new UserError('Too many wrong PINs. Contact TrustGap support to continue.');
   if (!safeEqual(str(pin), await revealPin(ctx, order))) {
-    await run(ctx.env, 'UPDATE orders SET pin_attempts = pin_attempts + 1 WHERE id = ?', order.id);
     await logEvent(ctx, order.id, actor, 'wrong_pin');
-    throw new UserError(`Wrong PIN. ${ctx.config.pinMaxAttempts - order.pin_attempts - 1} attempt(s) left.`);
+    const used = (await first(ctx.env, 'SELECT pin_attempts FROM orders WHERE id = ?', order.id))?.pin_attempts ?? max;
+    throw new UserError(`Wrong PIN. ${Math.max(0, max - used)} attempt(s) left.`);
   }
+  // The right PIN doesn't use up an attempt.
+  await run(ctx.env, 'UPDATE orders SET pin_attempts = MAX(0, pin_attempts - 1) WHERE id = ?', order.id);
   if (!(await markDelivered(ctx, order, actor, 'delivered_with_pin'))) throw new UserError('This order was already updated.');
 }
 
@@ -646,6 +676,17 @@ export async function evidenceDetails(ctx, disputeId, { statementId = null } = {
   })));
 }
 
+// The seller's dispatch photos with how they were taken and any warnings (staff), or just their
+// addresses (the seller's own order page). Signed links, valid for a couple of hours.
+export async function dispatchPhotoDetails(ctx, orderId, { staff = true } = {}) {
+  const rows = await all(ctx.env, 'SELECT id, source, stamp_code, captured_at, flags FROM dispatch_photos WHERE order_id = ? ORDER BY position', orderId);
+  const until = addHours(ctx.now(), EVIDENCE_LINK_HOURS);
+  return Promise.all(rows.map(async (r) => {
+    const url = `${ctx.config.apiUrl}/api/evidence/${await signLink(ctx.config.appSecret, `xp${r.id}`, until)}`;
+    return staff ? { url, source: r.source || 'upload', stamp_code: r.stamp_code, captured_at: r.captured_at, warnings: describeFlags(JSON.parse(r.flags || '[]')) } : url;
+  }));
+}
+
 // Signed addresses of a dispute's photos, valid for a couple of hours (GET /api/evidence/:token).
 export async function evidenceUrls(ctx, disputeId, { statementId = null } = {}) {
   const rows = await all(ctx.env, 'SELECT id FROM dispute_photos WHERE dispute_id = ? AND statement_id IS ? ORDER BY position', disputeId, statementId);
@@ -671,6 +712,12 @@ export async function resolveDispute(ctx, disputeId, input, { by = 'admin' } = {
   const note = requireLength(input.note, 'Decision note', 10, 2000);
   const fault = str(input.fault || 'none');
   if (!FAULTS[fault]) throw new UserError('Choose who is at fault.');
+  // The decision log (FINDINGS): what the evidence showed, and whether a rule could have decided it.
+  const finding = str(input.finding);
+  if (!FINDINGS[finding]) throw new UserError('Choose what the evidence showed.');
+  const automatable = { yes: 1, no: 0 }[str(input.automatable).toLowerCase()];
+  if (automatable === undefined) throw new UserError('Say whether a fixed rule could have made this decision (yes or no).');
+  const logDecision = () => run(ctx.env, 'UPDATE disputes SET finding = ?, automatable = ? WHERE id = ?', finding, automatable, dispute.id);
   const decision = { buyerRefund, sellerPayout, sellerCharge, note, by, fault, ...applyDisputeFee((await getDeal(ctx, order.deal_id)).dispute_fee, fault, { buyerRefund, sellerPayout, sellerCharge }) };
 
   let ret = await activeReturn(ctx, order.id);
@@ -697,10 +744,12 @@ export async function resolveDispute(ctx, disputeId, input, { by = 'admin' } = {
     const sms = `TrustGap decision on ${order.ref}. ${decisionSummary({ ...decision, refundFeeKobo: refundFee(decision.buyerRefund, ctx.config.refundFee) })} The refund is sent once the seller has the item back.`;
     await ctx.notify.send({ orderId: order.id, event: 'dispute_decided', phone: order.buyer_phone, email: order.buyer_email, sms });
     await ctx.notify.send({ orderId: order.id, event: 'dispute_decided', phone: seller.phone, email: seller.email, sms });
+    await logDecision();
     await alertDecision(ctx, order, dispute, { by, summary: decisionSummary(decision) });
     return { waiting_for_return: true };
   }
   await settleDispute(ctx, order, dispute, decision);
+  await logDecision();
   await alertDecision(ctx, order, dispute, { by, summary: decisionSummary(decision) });
   return { waiting_for_return: false };
 }
@@ -782,7 +831,7 @@ export async function releaseToSeller(ctx, order, reason) {
   const deal = await getDeal(ctx, order.deal_id);
   const waived = [
     ...(deal.fee_waived > 0 ? [[deal.fee_waived, deal.promo_code === FREE_DEAL_CODE ? 'referral' : 'promo']] : []),
-    ...(order.promo_discount > 0 ? [[order.promo_discount, 'promo']] : []),
+    ...(order.promo_discount > 0 ? [[order.promo_discount, isBuyerCode(order.promo_code) ? 'buyer_referral' : 'promo']] : []),
   ];
   const recovered = Math.min(seller.amount_owed, order.seller_payout);
   const payout = order.seller_payout - recovered;
@@ -805,6 +854,7 @@ export async function releaseToSeller(ctx, order, reason) {
   if (!won) return false;
   // A completed, undisputed order may earn whoever invited this seller a free deal.
   try { await rewardReferral(ctx, order); } catch (err) { console.error('referral reward failed', order.ref, err.message); }
+  try { await rewardBuyerReferral(ctx, order); } catch (err) { console.error('buyer referral reward failed', order.ref, err.message); }
   await sendPendingTransfers(ctx, order.id);
   await ctx.notify.send({
     orderId: order.id,
@@ -813,17 +863,22 @@ export async function releaseToSeller(ctx, order, reason) {
     email: seller.email,
     sms: `TrustGap: ${formatNaira(payout)} for order ${order.ref} has been released to your ${seller.payout_bank_name} account${
       settles > ctx.now() ? ` and will be sent on ${fmtDate(settles)}, once the buyer's payment has settled` : ''
-    }.${recovered ? ` (${formatNaira(recovered)} was deducted for what you owed.)` : ''} Same buyer again? Send a new link: we handle the delivery every time.`,
+    }.${recovered ? ` (${formatNaira(recovered)} was deducted for what you owed.)` : ''} Same buyer again? Send a new link: we handle the delivery every time.${reviewAsk(ctx)}`,
   });
   await ctx.notify.send({
     orderId: order.id,
     event: 'order_complete',
     phone: order.buyer_phone,
+    email: order.buyer_email,
+    emailSubject: `Order ${order.ref} is complete`,
     // The repeat-deal nudge: once buyer and seller trust each other, the delivery is still a reason to come back.
-    sms: `TrustGap: order ${order.ref} is complete and the seller has been paid. Thank you! Buying from this seller again? Ask for a TrustGap link: payment protected and delivery sorted, door to door. ${ctx.config.siteUrl}`,
+    sms: `TrustGap: order ${order.ref} is complete and the seller has been paid. Thank you! Buying from this seller again? Ask for a TrustGap link: payment protected and delivery sorted, door to door. ${ctx.config.siteUrl}${reviewAsk(ctx)}`,
   });
   return true;
 }
+
+// After a completed deal: the best moment to ask both sides for a Google review.
+const reviewAsk = (ctx) => (ctx.config.googleReviews.reviewUrl ? ` Happy with TrustGap? Please leave us a Google review: ${ctx.config.googleReviews.reviewUrl}` : '');
 
 const TRANSFER_KINDS = "('seller_payout', 'buyer_refund')";
 

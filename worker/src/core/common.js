@@ -23,6 +23,24 @@ export const DISPUTE_CATEGORIES = {
   seller_issue: 'Raised by seller',
   returned_item_problem: 'Returned item isn’t what was delivered',
 };
+// The decision log: what the evidence showed, chosen by whoever decides a dispute. Fixed codes (not a
+// free-text note) so decisions can be counted and repeated patterns turned into rules. Add new codes at
+// the end; never rename one, or old decisions stop matching.
+export const FINDINGS = {
+  matches_listing: 'What arrived matches the listing and the dispatch photos',
+  differs_from_listing: 'What arrived differs from the listing (wrong item, size, colour, missing parts)',
+  damaged_in_transit: 'Intact in the dispatch photos, damaged on arrival',
+  damaged_before_dispatch: 'Damage or fault already visible in the seller’s own photos',
+  fake_or_faulty: 'The item is fake or does not work',
+  courier_not_delivered: 'The courier record shows it was not delivered, or it was lost',
+  courier_delivered: 'The courier record and the PIN show it was delivered',
+  no_evidence: 'Not enough evidence from the person reporting',
+  evidence_doubtful: 'The evidence looks unreliable (old, reused or copied photos)',
+  changed_mind: 'The buyer changed their mind; nothing wrong with the item',
+  seller_did_not_ship: 'The seller did not ship in time',
+  parties_agreed: 'The buyer and seller agreed an outcome',
+  other: 'Something else (explained in the note)',
+};
 export const HELD_STATUSES = ['paid', 'shipping', 'delivered', 'disputed'];
 
 export const HOUR = 3_600_000;

@@ -1,3 +1,7 @@
+import { receiptForSeller, saveReceipt, setBuyerPhotoOk } from '../core/receipts.js';
+import { profileView, setHandle } from '../core/profiles.js';
+import { requireHuman } from '../lib/human.js';
+import { sellerPhotoView, uploadSellerPhoto, removeSellerPhoto } from '../core/seller-photos.js';
 import { bannersFor, firstName } from '../core/announcements.js';
 import { sellerInbox, markSeen } from '../core/inbox.js';
 import { referralView, freeDealsLeft } from '../core/referrals.js';
@@ -8,12 +12,14 @@ import { getSeller, payUrl, HELD_STATUSES, iso, caseRef, caseUpdateBy, releaseVi
 import { escrowPayBankCode } from '../providers/payments/escrowpay.js';
 import { listTemplates, getTemplate, saveTemplate, deleteTemplate } from '../core/templates.js';
 import { signup, requestLogin, verifyCode, authenticate, logout, sellerView, setPayoutAccount, verifyIdentity } from '../core/sellers.js';
-import { createDeal, previewDeal, cancelDeal, refreshDeal, priceBreakdown, dealPhotos } from '../core/deals.js';
-import { bookPickup, DELIVERY_LABELS } from '../core/orders.js';
+import { createDeal, previewDeal, cancelDeal, refreshDeal, priceBreakdown, dealPhotos, sellerHistoryFor } from '../core/deals.js';
+import { badgeFor } from '../core/badge.js';
+import { bookPickup, dispatchPhotoDetails, MAX_DISPATCH_PHOTOS, DELIVERY_LABELS } from '../core/orders.js';
 import { activeReturn, isOpenReturn, returnView, receiveReturn, reportReturnProblem } from '../core/returns.js';
 import { issueStamp } from '../lib/evidence.js';
 import { addStatement, openCase, caseView } from '../core/statements.js';
 import { startDebtPayment, checkDebtPayment } from '../core/debts.js';
+import { requestToFill, requestFormView } from '../core/requests.js';
 
 export async function requireSeller(ctx, request) {
   const session = await authenticate(ctx, request);
@@ -44,6 +50,7 @@ const dealView = (ctx, d) => ({
   inspection_hours: d.inspection_hours,
   expires_hours: Math.round((new Date(d.expires_at) - new Date(d.created_at)) / 3_600_000),
   template_id: d.template_id || null,
+  from_request: Boolean(d.request_id),
   expires_at: d.expires_at,
   created_at: d.created_at,
   price: priceBreakdown(d),
@@ -51,9 +58,9 @@ const dealView = (ctx, d) => ({
 });
 
 export function sellerRoutes(r) {
-  r.post('/api/auth/signup', ({ ctx, body }) => signup(ctx, body));
-  r.post('/api/auth/login', ({ ctx, body }) => requestLogin(ctx, body));
-  r.post('/api/auth/verify', ({ ctx, body }) => verifyCode(ctx, body));
+  r.post('/api/auth/signup', async ({ ctx, body, request }) => { await requireHuman(ctx, request, body); return signup(ctx, body); });
+  r.post('/api/auth/login', async ({ ctx, body, request }) => { await requireHuman(ctx, request, body); return requestLogin(ctx, body); });
+  r.post('/api/auth/verify', ({ ctx, body, request }) => verifyCode(ctx, { ...body, user_agent: request.headers.get('User-Agent') || '' }));
   r.post('/api/auth/logout', async ({ ctx, request }) => {
     await logout(ctx, await authenticate(ctx, request));
     return { ok: true };
@@ -74,6 +81,10 @@ export function sellerRoutes(r) {
     return { seller: { ...sellerView(seller, ctx.config), free_deals: await freeDealsLeft(ctx, seller.id), payout_bank_outdated: Boolean(outdated) } };
   });
 
+  // A buyer's request the seller is about to fill in (the new-link form, pre-filled).
+  r.get('/api/seller/requests/:token', async ({ ctx, request, params }) =>
+    ({ request: requestFormView(await requestToFill(ctx, (await requireSeller(ctx, request)).seller, params.token)) }));
+
   r.post('/api/seller/payout', async ({ ctx, request, body }) => ({
     seller: await setPayoutAccount(ctx, (await requireSeller(ctx, request)).seller, body),
   }));
@@ -81,6 +92,17 @@ export function sellerRoutes(r) {
   r.post('/api/seller/identity', async ({ ctx, request, body }) => ({
     seller: await verifyIdentity(ctx, (await requireSeller(ctx, request)).seller, body),
   }));
+
+  // Profile photo or logo (SELLER_PHOTOS): checked by the team before buyers see it.
+  r.get('/api/seller/photo', async ({ ctx, request }) => sellerPhotoView(ctx, (await requireSeller(ctx, request)).seller));
+  r.post('/api/seller/photo', async ({ ctx, request, body }) => uploadSellerPhoto(ctx, (await requireSeller(ctx, request)).seller, body));
+  r.post('/api/seller/photo/remove', async ({ ctx, request }) => removeSellerPhoto(ctx, (await requireSeller(ctx, request)).seller));
+  // Trust profile (TRUST_PROFILES): the seller's public page at trustgap.co/s/<handle>.
+  r.get('/api/seller/profile', async ({ ctx, request }) => ({ profile: profileView(ctx, (await requireSeller(ctx, request)).seller) }));
+  r.post('/api/seller/profile', async ({ ctx, request, body }) => setHandle(ctx, (await requireSeller(ctx, request)).seller, body));
+  // Buyer receipts (BUYER_RECEIPTS): may buyers use the listing photo on theirs?
+  r.get('/api/seller/buyer-photos', async ({ ctx, request }) => ({ on: ctx.config.buyerReceipts, ok: Boolean((await requireSeller(ctx, request)).seller.buyer_photo_ok) }));
+  r.post('/api/seller/buyer-photos', async ({ ctx, request, body }) => setBuyerPhotoOk(ctx, (await requireSeller(ctx, request)).seller, body));
 
   r.get('/api/seller/dashboard', async ({ ctx, request }) => {
     const { seller } = await requireSeller(ctx, request);
@@ -106,6 +128,7 @@ export function sellerRoutes(r) {
       orders,
       deals,
       referral: await referralView(ctx, seller),
+      badge: badgeFor(ctx.config, seller, await sellerHistoryFor(ctx, seller)),
     };
   });
 
@@ -176,6 +199,9 @@ export function sellerRoutes(r) {
         delivery_status: o.delivery_status,
         delivery_label: DELIVERY_LABELS[o.delivery_status] || o.delivery_status,
         packing_note: o.packing_note,
+        dispatch_photos: await dispatchPhotoDetails(ctx, o.id, { staff: false }),
+        dispatch_photos_needed: ctx.config.dispatchPhotos,
+        dispatch_photos_max: MAX_DISPATCH_PHOTOS,
         ship_by: o.ship_by,
         delivered_at: o.delivered_at,
         inspection_ends_at: o.inspection_ends_at,
@@ -185,6 +211,7 @@ export function sellerRoutes(r) {
         eta: deliveryEstimate(ctx.config, ctx.now(), d, o),
         release: releaseView(o, { dispute, activeReturn: await activeReturn(ctx, o.id) }),
       },
+      receipt: await receiptForSeller(ctx, o, d),
       dispute,
       // Includes the return PIN while the item is on its way back, to give the rider at hand-back.
       return: await returnView(ctx, await activeReturn(ctx, o.id), { withPin: true }),
@@ -192,6 +219,9 @@ export function sellerRoutes(r) {
       events: await all(ctx.env, 'SELECT type, actor, created_at FROM order_events WHERE order_id = ? ORDER BY id', o.id),
     };
   });
+
+  // A Status receipt for a completed order (STATUS_RECEIPTS).
+  r.post('/api/seller/orders/:id/receipt', async ({ ctx, request, params, body }) => saveReceipt(ctx, (await requireSeller(ctx, request)).seller, params.id, body));
 
   // The seller's evidence when a returned item isn't right: a camera stamp, then the report.
   const sellerReturn = async (ctx, request, id) => {
@@ -211,7 +241,8 @@ export function sellerRoutes(r) {
   // Camera stamps for the seller: a returned item that isn't right, or their side of an open case.
   r.get('/api/seller/orders/:id/photo-stamp', async ({ ctx, request, params }) => {
     const o = await sellerOrder(ctx, request, params.id);
-    if (!isOpenReturn(await activeReturn(ctx, o.id)) && !(await openCase(ctx, o.id))) throw new UserError('There is nothing to add photos to on this order.');
+    // Also before booking the courier: the dispatch photos of the item and its packaging.
+    if (o.status !== 'paid' && !isOpenReturn(await activeReturn(ctx, o.id)) && !(await openCase(ctx, o.id))) throw new UserError('There is nothing to add photos to on this order.');
     return { stamp: await issueStamp(ctx, o) };
   });
   r.post('/api/seller/orders/:id/statement', async ({ ctx, request, params, body }) => {
@@ -235,7 +266,7 @@ export function sellerRoutes(r) {
   });
 
   r.post('/api/seller/orders/:id/book', async ({ ctx, request, params, body }) => {
-    await bookPickup(ctx, (await requireSeller(ctx, request)).seller, Number(params.id), body.packing_note);
+    await bookPickup(ctx, (await requireSeller(ctx, request)).seller, Number(params.id), body.packing_note, body.photos);
     return { ok: true };
   });
 }

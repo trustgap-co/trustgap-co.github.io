@@ -34,7 +34,8 @@ export async function checkSellerPromo(ctx, seller, input, revising = null) {
   return code;
 }
 
-export async function buyerUsedPromo(ctx, phone, code) {
-  return Boolean(await first(ctx.env,
-    "SELECT id FROM orders WHERE buyer_phone = ? AND promo_code = ? AND status NOT IN ('awaiting_payment', 'cancelled')", phone, code));
+// How many paid orders this phone has used the code on (early-access invites can earn more uses).
+export async function buyerPromoUses(ctx, phone, code) {
+  return (await first(ctx.env,
+    "SELECT COUNT(*) n FROM orders WHERE buyer_phone = ? AND promo_code = ? AND status NOT IN ('awaiting_payment', 'cancelled')", phone, code)).n;
 }

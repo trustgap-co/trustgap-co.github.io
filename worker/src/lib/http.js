@@ -53,9 +53,20 @@ export class Router {
   }
 }
 
+// The largest request the API reads: 4 item photos (600 KB each, a third bigger as text) and the
+// deal details fit easily. Anything bigger is refused before it is read, so nobody can tie the
+// Worker up with huge uploads.
+export const MAX_BODY_BYTES = 6 * 1024 * 1024;
+export const tooLarge = () => new UserError('That’s too much to send at once. Try smaller or fewer photos.', 413);
+
 export async function readBody(request) {
   const type = request.headers.get('Content-Type') || '';
-  if (type.includes('application/json')) return request.json().catch(() => ({}));
+  if (Number(request.headers.get('Content-Length') || 0) > MAX_BODY_BYTES) throw tooLarge();
+  if (type.includes('application/json')) {
+    const text = await request.text();
+    if (text.length > MAX_BODY_BYTES) throw tooLarge();
+    try { return JSON.parse(text || '{}') ?? {}; } catch { return {}; }
+  }
   if (type.includes('form')) return Object.fromEntries(await request.formData());
   return {};
 }

@@ -43,7 +43,7 @@ export async function welcomeSeller(ctx, sellerId, businessName, fullName = '') 
   await insert(ctx.env, 'notifications', {
     seller_id: sellerId,
     kind: 'welcome',
-    title: `Welcome to TrustGap, ${businessName}! 🎉`,
+    title: `Welcome to TrustGap, ${businessName}`,
     body: `${first ? `Hi ${first}, we’re glad you’re here. ` : ''}Your buyers can now pay ${businessName} safely: their money is held until they have the item, and you’re paid after delivery.\n`
       + 'To get started: add the bank account you want to be paid into, verify your identity, then create your first payment link and share it on WhatsApp or Instagram.\n'
       + 'Notifications from TrustGap will always be here, under the bell.',

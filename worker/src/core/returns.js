@@ -164,12 +164,18 @@ export async function receiveReturn(ctx, ret, by) {
 
 export async function verifyReturnPin(ctx, ret, pin, actor) {
   if (!isOpenReturn(ret)) throw new UserError('This return is already closed.');
-  if (ret.pin_attempts >= ctx.config.pinMaxAttempts) throw new UserError('Too many wrong PINs. Contact TrustGap support to continue.');
+  // Take an attempt before checking, in one statement, so guesses sent at the same moment can't
+  // all get past the limit (a read-then-add count could be raced by a burst of requests).
+  const max = ctx.config.pinMaxAttempts;
+  const took = await run(ctx.env, 'UPDATE returns SET pin_attempts = pin_attempts + 1 WHERE id = ? AND pin_attempts < ?', ret.id, max);
+  if (!took.meta?.changes) throw new UserError('Too many wrong PINs. Contact TrustGap support to continue.');
   if (!safeEqual(str(pin), await revealReturnPin(ctx, ret))) {
-    await run(ctx.env, 'UPDATE returns SET pin_attempts = pin_attempts + 1 WHERE id = ?', ret.id);
     await logEvent(ctx, ret.order_id, actor, 'wrong_return_pin');
-    throw new UserError(`Wrong PIN. ${ctx.config.pinMaxAttempts - ret.pin_attempts - 1} attempt(s) left.`);
+    const used = (await first(ctx.env, 'SELECT pin_attempts FROM returns WHERE id = ?', ret.id))?.pin_attempts ?? max;
+    throw new UserError(`Wrong PIN. ${Math.max(0, max - used)} attempt(s) left.`);
   }
+  // The right PIN doesn't use up an attempt.
+  await run(ctx.env, 'UPDATE returns SET pin_attempts = MAX(0, pin_attempts - 1) WHERE id = ?', ret.id);
   if (!(await receiveReturn(ctx, ret, actor))) throw new UserError('This return was already updated.');
 }
 

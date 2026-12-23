@@ -4,7 +4,7 @@
 //    (Stored and named "free deals" in the code and database; they are no longer free.)
 //  - The inviter gets REFERRAL_REWARD_DEALS free deal(s) once the new seller's first order of at least
 //    REFERRAL_MIN_ORDER_NAIRA (item price) completes with no dispute. Not for sign-ups alone, never for the same
-//    person (same phone, bank account or identity), at most REFERRAL_MONTHLY_CAP rewards a month.
+//    person (same phone, bank account or identity). No limit on how many a seller can earn.
 //  - Free deals expire after REFERRAL_CREDIT_DAYS; one is used up when a link with it is paid or still
 //    open (an expired or cancelled link gives it back).
 //  - REFERRAL_AMBASSADOR_AT successful invites earns the "TrustGap Ambassador" badge buyers see.
@@ -12,6 +12,7 @@
 import { first, all, run, insert } from '../lib/db.js';
 import { randomDigits } from '../lib/crypto.js';
 import { iso, addHours, getSeller, logEvent } from './common.js';
+import { recordSellerFromBuyer } from './buyer-referrals.js';
 
 export const FREE_DEAL_CODE = 'FREE-DEAL';
 const ACTIVE = "('expired', 'cancelled', 'replaced')"; // link states that give a free deal back
@@ -34,7 +35,7 @@ export const inviteLink = (ctx, code) => `${ctx.config.siteUrl}/seller/signup.ht
 export const findReferrer = (ctx, code) =>
   first(ctx.env, 'SELECT * FROM sellers WHERE ref_code = ? AND suspended_at IS NULL', String(code || '').trim().toUpperCase());
 
-async function grant(ctx, sellerId, count, source, referralId = null) {
+export async function grant(ctx, sellerId, count, source, referralId = null) {
   const expires = iso(addHours(ctx.now(), ctx.config.referrals.creditDays * 24));
   for (let i = 0; i < count; i++) {
     await insert(ctx.env, 'free_deals', { seller_id: sellerId, source, referral_id: referralId, expires_at: expires, created_at: iso(ctx.now()) });
@@ -45,7 +46,8 @@ async function grant(ctx, sellerId, count, source, referralId = null) {
 export async function recordReferral(ctx, newSellerId, code) {
   if (!ctx.config.referrals.on || !code) return null;
   const referrer = await findReferrer(ctx, code);
-  if (!referrer || referrer.id === newSellerId) return null;
+  if (!referrer) return recordSellerFromBuyer(ctx, newSellerId, code, grant); // a buyer's invite code
+  if (referrer.id === newSellerId) return null;
   if (await first(ctx.env, 'SELECT id FROM referrals WHERE referred_id = ?', newSellerId)) return null;
   const id = await insert(ctx.env, 'referrals', { referrer_id: referrer.id, referred_id: newSellerId, status: 'pending', created_at: iso(ctx.now()) });
   await run(ctx.env, 'UPDATE sellers SET referred_by = ? WHERE id = ?', referrer.id, newSellerId);
@@ -87,9 +89,6 @@ export async function rewardReferral(ctx, order) {
   if (samePerson) return block('Same bank account or identity as the inviter.');
   if ([referrer.phone, referred.phone].includes(order.buyer_phone)) return block('The buyer was the inviter or the seller.');
   if (referrer.suspended_at) return block('The inviter is suspended.');
-  const month = iso(addHours(ctx.now(), -30 * 24));
-  const recent = await first(ctx.env, "SELECT COUNT(*) n FROM referrals WHERE referrer_id = ? AND status = 'rewarded' AND rewarded_at > ?", referrer.id, month);
-  if (recent.n >= cfg.monthlyCap) return block(`The inviter already had ${cfg.monthlyCap} rewards in the last 30 days.`);
 
   const won = await run(ctx.env, "UPDATE referrals SET status = 'rewarded', rewarded_at = ?, order_id = ? WHERE id = ? AND status = 'pending'", iso(ctx.now()), order.id, ref.id);
   if (won.meta.changes !== 1) return null;

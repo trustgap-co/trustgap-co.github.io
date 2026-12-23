@@ -1,4 +1,10 @@
+import { publicReceipt, receiptForBuyer, saveBuyerReceipt } from '../core/receipts.js';
+import { publicProfile } from '../core/profiles.js';
+import { requireHuman, requireHumanForChat, humanCheckOn } from '../lib/human.js';
+import { servePhoto } from '../core/seller-photos.js';
+import { photoBytes } from '../lib/photo-store.js';
 import { findReferrer, refCode } from '../core/referrals.js';
+import { buyerInviter, buyerProgramOn, buyerInviteView } from '../core/buyer-referrals.js';
 import { recordMet, topMet } from '../core/checkstats.js';
 import { first, all } from '../lib/db.js';
 import { ensureSchema } from '../lib/migrate.js';
@@ -41,6 +47,10 @@ import { bannersFor, readOptOut, optOut, firstName } from '../core/announcements
 import { subscribe } from '../core/newsletter.js';
 import { escrowPayWebhook } from '../core/escrowpay.js';
 import { askAssistant } from '../assistant/assistant.js';
+import { googleReviews } from '../core/reviews.js';
+import { inviteInfo } from '../core/early-access.js';
+import { createRequest, buyerRequestView, cancelRequest, publicRequestView } from '../core/requests.js';
+import { shieldSvg } from '../lib/brand.js';
 
 const escapeHtml = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 
@@ -71,7 +81,9 @@ export function publicRoutes(r) {
   // Sign-up with an invite link: whose invite it is, and what the new seller gets.
   r.get('/api/referral/:code', async ({ ctx, params }) => {
     const s = ctx.config.referrals.on ? await findReferrer(ctx, params.code) : null;
-    return s ? { valid: true, business_name: s.business_name, welcome_deals: ctx.config.referrals.welcomeDeals } : { valid: false };
+    if (s) return { valid: true, business_name: s.business_name, welcome_deals: ctx.config.referrals.welcomeDeals };
+    const b = ctx.config.referrals.on ? await buyerInviter(ctx, params.code) : null; // a buyer's code
+    return b ? { valid: true, business_name: b.name, by_buyer: true, welcome_deals: ctx.config.referrals.welcomeDeals } : { valid: false };
   });
 
   // Deal safety check: count a character met (after a risky result), and this week's most-met.
@@ -107,12 +119,27 @@ export function publicRoutes(r) {
     pay_by_transfer: ctx.config.payByTransfer,
     card_payments: ctx.config.cardPayments,
     assistant: ctx.config.assistant.enabled,
+    // Cloudflare Turnstile's public site key, once the check is on (lib/human.js).
+    turnstile_site_key: humanCheckOn(ctx) ? ctx.config.turnstile.siteKey : null,
     // Checkout step 2 asks for a NIN or BVN with date of birth, once per phone number.
     buyer_verification: ctx.config.buyerVerification,
+    // A buyer can start a deal and send the seller a request link (BUYER_REQUESTS).
+    buyer_requests: ctx.config.buyerRequests,
+    seller_photos: ctx.config.sellerPhotos,
+    status_receipts: ctx.config.statusReceipts,
+    trust_profiles: ctx.config.trustProfiles,
+    buyer_receipts: ctx.config.buyerReceipts,
     seller_types: ['individual', 'business'],
     company_types: COMPANY_TYPES,
     transfer_minutes: ctx.config.transferMinutes,
+    review_url: ctx.config.googleReviews.reviewUrl,
   }));
+
+  // Google rating and recent reviews for the home page (see core/reviews.js).
+  r.get('/api/reviews', ({ ctx }) => googleReviews(ctx));
+
+  // An early-access invite: who invited (first name) and how many friends joined with it.
+  r.get('/api/early-access/:code', ({ ctx, params }) => inviteInfo(ctx, params.code));
 
   r.get('/api/banks', async ({ ctx }) => ({ banks: await ctx.payments.listBanks() }));
 
@@ -122,13 +149,21 @@ export function publicRoutes(r) {
   // ---------------------------------------------------------------- buyer: the two-step link
 
   // The assistant (chat bubble). On a payment link it also gets that deal's numbers (never seller text).
-  r.post('/api/assistant', async ({ ctx, body }) => {
+  r.post('/api/assistant', async ({ ctx, body, request }) => {
+    const humanPass = await requireHumanForChat(ctx, request, body);
     let dealView = null;
     if (body.page === 'deal' && /^[\w-]{8,80}$/.test(String(body.deal || ''))) {
       try { dealView = await publicDealView(ctx, await loadDeal(ctx, body.deal)); } catch { /* unknown link: answer without it */ }
     }
-    return askAssistant(ctx, body, { dealView });
+    const out = await askAssistant(ctx, body, { dealView });
+    return humanPass ? { ...out, human_pass: humanPass } : out;
   });
+
+  // Buyer-started deals (core/requests.js).
+  r.post('/api/requests', async ({ ctx, body, request }) => { await requireHuman(ctx, request, body); return createRequest(ctx, body); });
+  r.get('/api/requests/mine/:key', ({ ctx, params }) => buyerRequestView(ctx, params.key));
+  r.post('/api/requests/mine/:key/cancel', ({ ctx, params }) => cancelRequest(ctx, params.key));
+  r.get('/api/requests/:token', ({ ctx, params }) => publicRequestView(ctx, params.token));
 
   r.get('/api/deals/:token', async ({ ctx, params }) => {
     const deal = await loadDeal(ctx, params.token);
@@ -137,20 +172,38 @@ export function publicRoutes(r) {
 
   // Dispute evidence photos: private, served only through a signed link that expires.
   r.get('/api/evidence/:token', async ({ ctx, params }) => {
-    const id = (await verifyLink(ctx.config.appSecret, params.token, ctx.now()))?.match(/^dp(\d+)$/)?.[1];
-    const photo = id && (await first(ctx.env, 'SELECT mime, data FROM dispute_photos WHERE id = ?', Number(id)));
-    if (!photo) throw notFound('This photo link has expired. Reload the page to see it again.');
-    return new Response(new Uint8Array(photo.data), {
+    // dp<id>: a dispute photo; xp<id>: a seller's dispatch photo (taken before the courier was booked).
+    const m = (await verifyLink(ctx.config.appSecret, params.token, ctx.now()))?.match(/^(dp|xp)(\d+)$/);
+    const photo = m && (await first(ctx.env, `SELECT mime, data, sha256, in_r2 FROM ${m[1] === 'xp' ? 'dispatch_photos' : 'dispute_photos'} WHERE id = ?`, Number(m[2])));
+    const bytes = await photoBytes(ctx.env, photo);
+    if (!bytes) throw notFound('This photo link has expired. Reload the page to see it again.');
+    return new Response(new Uint8Array(bytes), {
       headers: { 'Content-Type': photo.mime, 'Cache-Control': 'private, max-age=3600', 'Content-Security-Policy': "default-src 'none'" },
+    });
+  });
+
+  // A Status receipt's check page (receipt.html): what really happened, nothing about the buyer.
+  r.get('/api/receipts/:code', ({ ctx, params }) => publicReceipt(ctx, params.code));
+  // A seller's trust profile (TRUST_PROFILES).
+  r.get('/api/profiles/:handle', ({ ctx, params }) => publicProfile(ctx, params.handle));
+
+  // A seller's approved profile photo or logo.
+  r.get('/api/sellers/photos/:id', async ({ ctx, params }) => {
+    const photo = await servePhoto(ctx, params.id);
+    const bytes = await photoBytes(ctx.env, photo);
+    if (!bytes) throw notFound('Photo not found.');
+    return new Response(new Uint8Array(bytes), {
+      headers: { 'Content-Type': photo.mime, 'Cache-Control': 'public, max-age=86400', 'Content-Security-Policy': "default-src 'none'" },
     });
   });
 
   // The item photos. Kept after the link is paid: they are part of what the buyer agreed to.
   r.get('/api/deals/:token/photos/:n', async ({ ctx, params }) => {
     const deal = await first(ctx.env, 'SELECT id FROM deals WHERE token = ?', params.token);
-    const photo = deal && (await first(ctx.env, 'SELECT mime, data FROM deal_photos WHERE deal_id = ? AND position = ?', deal.id, Number(params.n)));
-    if (!photo) throw notFound('Photo not found.');
-    return new Response(new Uint8Array(photo.data), {
+    const photo = deal && (await first(ctx.env, 'SELECT mime, data, sha256, in_r2 FROM deal_photos WHERE deal_id = ? AND position = ?', deal.id, Number(params.n)));
+    const bytes = await photoBytes(ctx.env, photo);
+    if (!bytes) throw notFound('Photo not found.');
+    return new Response(new Uint8Array(bytes), {
       headers: { 'Content-Type': photo.mime, 'Cache-Control': 'public, max-age=31536000, immutable', 'Content-Security-Policy': "default-src 'none'" },
     });
   });
@@ -160,9 +213,10 @@ export function publicRoutes(r) {
   r.post('/api/deals/:token/accept', async ({ ctx, params, body }) =>
     startCheckout(ctx, await loadDeal(ctx, params.token), body.promo_code, { acknowledged: body.penalty_acknowledged === true, termsAccepted: body.terms_accepted === true }));
 
-  r.post('/api/deals/:token/pay', async ({ ctx, params, body }) => {
+  r.post('/api/deals/:token/pay', async ({ ctx, params, body, request }) => {
     const deal = await loadDeal(ctx, params.token);
     if (deal.status !== 'open') throw new UserError('This link is no longer available.', 410);
+    await requireHuman(ctx, request, body);
     const { order, payment_url } = await placeOrder(ctx, { deal, input: body });
     return { payment_url, track_token: order.buyer_token };
   });
@@ -258,7 +312,7 @@ button.alt{background:#fff;color:#0B1B3D;box-shadow:inset 0 0 0 1.5px #0B1B3D}.t
 <meta name="robots" content="noindex"><title>${escapeHtml(title)} · TrustGap</title><style>body{font:16px system-ui,sans-serif;background:#F4F7FC;margin:0;padding:24px;color:#0B1B3D}
 .card{max-width:420px;margin:40px auto;background:#fff;border:1px solid #DCE3EF;border-radius:12px;padding:24px;text-align:center}
 button{display:block;width:100%;margin:16px 0 0;padding:14px;border:0;border-radius:10px;font:inherit;font-weight:600;cursor:pointer;background:#0B1B3D;color:#F4F7FC}
-a{color:#2350B0}</style></head><body><div class="card"><h1>${escapeHtml(title)}</h1><p>${text}</p>${button}
+a{color:#2350B0}.mark{display:flex;align-items:center;justify-content:center;gap:8px;font-weight:700;font-size:20px}.mark span{font-weight:400}</style></head><body><div class="card"><p class="mark">${shieldSvg(30)}<b>Trust<span>Gap</span></b></p><h1>${escapeHtml(title)}</h1><p>${text}</p>${button}
 <p><a href="${escapeHtml(site)}">TrustGap</a></p></div></body></html>`);
   r.get('/u/:token', async ({ ctx, params }) => {
     if (!(await readOptOut(ctx, params.token))) return optOutPage(ctx.config.siteUrl, 'Link not recognised', 'This link isn’t valid. Copy the whole link from the message.');
@@ -295,8 +349,11 @@ a{color:#2350B0}</style></head><body><div class="card"><h1>${escapeHtml(title)}<
         eta: deliveryEstimate(ctx.config, ctx.now(), deal, o),
         photos: await dealPhotos(ctx, deal),
         seller_name: seller.business_name,
-        // So a happy buyer who also sells can join with this seller's invite (their first deals free).
+        // So a happy buyer who also sells can join with this seller's invite (50% off their first deals).
         seller_invite: ctx.config.referrals.on && o.status === 'completed' ? await refCode(ctx, seller) : null,
+        seller_invite_deals: ctx.config.referrals.welcomeDeals,
+        // The buyer's own invite code and rewards (buyer referrals, after the EARLYGAP offer ends).
+        buyer_invite: buyerProgramOn(ctx) && o.status === 'completed' ? await buyerInviteView(ctx, o.buyer_phone, o.buyer_name) : null,
         paid_at: o.paid_at,
         seller_phone: seller.phone,
         delivery_state: o.delivery_state,
@@ -336,6 +393,8 @@ a{color:#2350B0}</style></head><body><div class="card"><h1>${escapeHtml(title)}<
         can_confirm: o.status === 'delivered',
         can_report: canReport,
       },
+      // "I bought safely with TrustGap" (BUYER_RECEIPTS), once the order is completed.
+      receipt: await receiptForBuyer(ctx, o, deal),
       return: await returnView(ctx, await activeReturn(ctx, o.id)),
       announcements: await bannersFor(ctx, 'buyers', { optedIn: Boolean(o.buyer_marketing_opt_in_at), person: { first_name: firstName(o.buyer_name) } }),
       case: await caseView(ctx, await openCase(ctx, o.id), { viewer: 'buyer' }),
@@ -374,6 +433,7 @@ a{color:#2350B0}</style></head><body><div class="card"><h1>${escapeHtml(title)}<
     return { status };
   });
 
+  r.post('/api/track/:token/receipt', async ({ ctx, params, body }) => saveBuyerReceipt(ctx, await loadOrderByBuyerToken(ctx, params.token), body));
   r.post('/api/track/:token/accept', async ({ ctx, params }) => {
     await releaseToSeller(ctx, await loadOrderByBuyerToken(ctx, params.token), 'buyer_confirmed');
     return { ok: true };

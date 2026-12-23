@@ -14,7 +14,11 @@ import { hmac } from '../lib/crypto.js';
 import { UserError, iso, str, requireLength } from './common.js';
 import { deliver } from '../providers/notify/make.js';
 
-export const AUDIENCES = { sellers: 'Sellers', buyers: 'Buyers', subscribers: 'Newsletter subscribers', team: 'Team members' };
+export const AUDIENCES = { sellers: 'Sellers', buyers: 'Buyers', subscribers: 'Newsletter subscribers', team: 'Team members',
+  ea_sellers: 'Early-access list: sellers (and “both”)', ea_buyers: 'Early-access list: buyers (and everyone else)' };
+// Early-access members by what they told us: sellers and "both" get the seller message; buyers, the
+// curious and anyone who didn't say get the buyer one. So nobody on the list gets both.
+const EA_SELLER_ROLES = ['seller', 'both'];
 export const CHANNELS = { banner: 'Banner on their page', sms: 'SMS', email: 'Email' };
 const PAID = "('awaiting_payment', 'cancelled')";
 const SMS_PAGE = 160;
@@ -43,18 +47,25 @@ async function optOutToken(ctx, who) {
 export const optOutUrl = async (ctx, who) => `${ctx.config.apiUrl}/u/${await optOutToken(ctx, who)}`;
 export async function readOptOut(ctx, token) {
   const [who, sig] = String(token || '').split('.');
-  if (!/^[sbl]\d+$/.test(who || '') || !sig) return null;
+  if (!/^[sble]\d+$/.test(who || '') || !sig) return null;
   return (await optOutToken(ctx, who)) === `${who}.${sig}` ? who : null;
 }
-// s<seller id>, b<order id> (a buyer: every order with that phone number) or l<newsletter subscriber id>.
+// s<seller id>, b<order id> (a buyer: every order with that phone number), l<newsletter subscriber id>
+// or e<early-access member id>.
 // Stopping news and offers stops them for the person, wherever TrustGap knows them from: the same phone
 // number or email as a seller, a buyer or a newsletter subscriber (the CRM sees them as one contact).
 export async function optOut(ctx, who) {
-  const id = Number(who.slice(1));
+  let id = Number(who.slice(1));
+  // An early-access entry merged into another: the opt-out is for the entry that was kept.
+  if (who[0] === 'e') id = (await first(ctx.env, 'SELECT merged_into FROM early_access WHERE id = ?', id))?.merged_into || id;
   let phone = null, email = null, kind = 'buyer';
   if (who[0] === 'l') {
     const n = await first(ctx.env, 'SELECT phone, email FROM newsletter_subscribers WHERE id = ?', id);
     ({ phone = null, email = null } = n || {});
+    kind = 'subscriber';
+  } else if (who[0] === 'e') {
+    const m = await first(ctx.env, 'SELECT phone, email FROM early_access WHERE id = ?', id);
+    ({ phone = null, email = null } = m || {});
     kind = 'subscriber';
   } else if (who[0] === 's') {
     const s = await first(ctx.env, 'SELECT phone, email FROM sellers WHERE id = ?', id);
@@ -69,7 +80,9 @@ export async function optOut(ctx, who) {
   const mail = email ? String(email).toLowerCase() : '';
   if (who[0] === 'l') await run(ctx.env, 'UPDATE newsletter_subscribers SET unsubscribed_at = ? WHERE id = ? AND unsubscribed_at IS NULL', now, id);
   if (who[0] === 's') await run(ctx.env, 'UPDATE sellers SET marketing_opt_in_at = NULL WHERE id = ?', id);
+  if (who[0] === 'e') await run(ctx.env, 'UPDATE early_access SET unsubscribed_at = ? WHERE id = ? AND unsubscribed_at IS NULL', now, id);
   if (phone || mail) {
+    await run(ctx.env, 'UPDATE early_access SET unsubscribed_at = ? WHERE unsubscribed_at IS NULL AND (phone = ? OR LOWER(email) = ?)', now, phone || '', mail);
     await run(ctx.env, 'UPDATE newsletter_subscribers SET unsubscribed_at = ? WHERE unsubscribed_at IS NULL AND (phone = ? OR LOWER(email) = ?)', now, phone || '', mail);
     await run(ctx.env, 'UPDATE sellers SET marketing_opt_in_at = NULL WHERE phone = ? OR LOWER(email) = ?', phone || '', mail);
     await run(ctx.env, 'UPDATE orders SET buyer_marketing_opt_in_at = NULL WHERE buyer_phone = ? OR LOWER(buyer_email) = ?', phone || '', mail);
@@ -102,6 +115,20 @@ async function people(ctx, { kind, audiences }) {
       out.push({ who: `l${n.id}`, audience: 'subscribers', phone: n.phone, email: n.email, first_name: firstName(n.name) });
     }
   }
+  if (audiences.includes('ea_sellers') || audiences.includes('ea_buyers')) {
+    // Still on the list (not opted out, not merged away) and not using TrustGap yet: the message is
+    // there to bring them in. Anyone already a seller or a paying buyer is left out.
+    const rows = await all(ctx.env, `SELECT a.id, a.phone, a.email, a.name, a.role FROM early_access a
+        WHERE a.merged_into IS NULL AND a.unsubscribed_at IS NULL AND a.verified_at IS NULL
+        AND NOT EXISTS (SELECT 1 FROM sellers s WHERE s.phone_verified_at IS NOT NULL AND (s.phone = a.phone OR (a.email IS NOT NULL AND LOWER(s.email) = LOWER(a.email))))
+        AND NOT EXISTS (SELECT 1 FROM orders o WHERE o.paid_at IS NOT NULL AND (o.buyer_phone = a.phone OR (a.email IS NOT NULL AND LOWER(o.buyer_email) = LOWER(a.email))))
+        ORDER BY a.id`);
+    for (const m of rows) {
+      const audience = EA_SELLER_ROLES.includes(m.role) ? 'ea_sellers' : 'ea_buyers';
+      if (!audiences.includes(audience)) continue;
+      out.push({ who: `e${m.id}`, audience, phone: m.phone, email: m.email, first_name: firstName(m.name) });
+    }
+  }
   if (audiences.includes('team') && !marketing) {
     for (const t of await all(ctx.env, 'SELECT id, phone, email, name FROM staff WHERE disabled_at IS NULL')) {
       out.push({ who: `t${t.id}`, audience: 'team', phone: t.phone, email: t.email, first_name: firstName(t.name) });
@@ -123,6 +150,9 @@ function readInput(input) {
   if (!audiences.length) throw new UserError(kind === 'marketing' ? 'Choose sellers and/or buyers (offers are never sent to the team).' : 'Choose who it’s for.');
   const channels = parseList(input.channels, CHANNELS);
   if (!channels.length) throw new UserError('Choose at least one way to send it.');
+  if (audiences.every((x) => x.startsWith('ea_')) && !channels.some((c) => c !== 'banner')) {
+    throw new UserError('People on the early-access list have no TrustGap page to show a banner on yet. Choose SMS and/or email.');
+  }
   const title = requireLength(input.title, 'Title', 3, 80);
   const body = requireLength(input.body, 'Message', 5, 1000);
   const sms = channels.includes('sms') ? requireLength(input.sms || `${title}. ${body}`, 'SMS text', 5, 450) : null;
@@ -135,12 +165,12 @@ function readInput(input) {
 // The SMS as it will go out (opt-out link added to offers). `who` is a sample for the length.
 async function smsText(ctx, a, who, person = {}) {
   const text = `TrustGap: ${personalise(a.sms, person).replace(/^TrustGap:\s*/i, '')}`;
-  return (a.kind === 'marketing' && /^[sb]/.test(who)) || /^l/.test(who) ? `${text} Stop: ${await optOutUrl(ctx, who)}` : text;
+  return (a.kind === 'marketing' && /^[sb]/.test(who)) || /^[le]/.test(who) ? `${text} Stop: ${await optOutUrl(ctx, who)}` : text;
 }
 async function emailText(ctx, a, who, person = {}) {
   const lines = [personalise(a.body, person)];
   if (a.link) lines.push('', a.link);
-  if ((a.kind === 'marketing' && /^[sb]/.test(who)) || /^l/.test(who)) lines.push('', `Don’t want these? Stop them here: ${await optOutUrl(ctx, who)}`);
+  if ((a.kind === 'marketing' && /^[sb]/.test(who)) || /^[le]/.test(who)) lines.push('', `Don’t want these? Stop them here: ${await optOutUrl(ctx, who)}`);
   return lines.join('\n');
 }
 
@@ -225,13 +255,15 @@ export async function testAnnouncement(ctx, input, who) {
   if (!phone && !email) throw new UserError('Type a phone number or email for the test.');
   const { normalisePhone } = await import('./common.js');
   const me = { first_name: firstName(who.staff?.name || ''), business_name: who.staff ? null : 'Your business' };
+  // The test looks like what the first group gets (early-access members always get a stop link).
+  const sampleWho = a.audiences.some((x) => x.startsWith('ea_')) ? 'e0' : a.kind === 'marketing' ? 's0' : 't0';
   const id = await insert(ctx.env, 'outbox', {
     event: 'announcement_test',
     to_phone: phone ? normalisePhone(phone) : null,
     to_email: email,
-    sms: phone ? await smsText(ctx, a, a.kind === 'marketing' ? 's0' : 't0', me) : await emailText(ctx, a, 's0', me),
+    sms: phone ? await smsText(ctx, a, sampleWho, me) : await emailText(ctx, a, sampleWho, me),
     email_subject: email ? `[Test] ${personalise(a.title, me)}` : null,
-    email_body: email ? await emailText(ctx, a, a.kind === 'marketing' ? 's0' : 't0', me) : null,
+    email_body: email ? await emailText(ctx, a, sampleWho, me) : null,
     sms_route: a.kind === 'marketing' ? 'bulk' : null,
     status: 'pending',
     created_at: iso(ctx.now()),
@@ -243,9 +275,13 @@ export async function testAnnouncement(ctx, input, who) {
 
 // The timer (and right after a send): the next few queued messages.
 export async function sendQueued(ctx, limit = ctx.config.announcePerRun) {
+  // Picked up by an earlier run that was cut off before sending them: back in the queue. (Only rows
+  // still 'pending' never reached the SMS or email provider, so nothing is sent twice.)
+  const stale = iso(new Date(ctx.now().getTime() - 15 * 60_000));
+  await run(ctx.env, "UPDATE outbox SET status = 'queued', claimed_at = NULL WHERE status = 'pending' AND claimed_at IS NOT NULL AND claimed_at < ?", stale);
   const ids = (await all(ctx.env, "SELECT id FROM outbox WHERE status = 'queued' ORDER BY id LIMIT ?", limit)).map((r) => r.id);
   if (!ids.length) return 0;
-  await run(ctx.env, `UPDATE outbox SET status = 'pending' WHERE status = 'queued' AND id IN (${ids.map(() => '?').join(',')})`, ...ids);
+  await run(ctx.env, `UPDATE outbox SET status = 'pending', claimed_at = ? WHERE status = 'queued' AND id IN (${ids.map(() => '?').join(',')})`, iso(ctx.now()), ...ids);
   for (const id of ids) {
     try {
       await deliver(ctx, id);

@@ -1,11 +1,13 @@
 // Admin CRM: one view of everyone TrustGap knows. A contact is a person across the tables that already
-// exist (sellers, buyers on orders, newsletter subscribers), joined by phone number, or by email when
+// exist (sellers, buyers on orders, newsletter subscribers, the early-access list), joined by phone number, or by email when
 // there's no phone. Staff add notes, tags and follow-ups, email one person, or email a filtered group
 // (marketing rules: only people who agreed to news and offers, each with an opt-out link).
 import { all, first, insert, insertStmt, run } from '../lib/db.js';
 import { UserError, iso, str, requireLength, normalisePhone } from './common.js';
 import { firstName, optOutUrl, sendQueued } from './announcements.js';
 import { createTask } from './team.js';
+import { grantAccess, mergeMembers } from './early-access.js';
+import { memberProgress, setStopped } from './sequence.js';
 import { emailLayout, esc, textToHtml } from '../emails/branded.js';
 import { formatNaira } from '../lib/money.js';
 
@@ -26,7 +28,7 @@ export const STAGE_HELP = {
   active: 'Two or more paid orders, the latest in the last 30 days',
   dormant: 'Has sold before; no paid order in the last 30 days',
 };
-export const TYPES = { seller: 'Seller', buyer: 'Buyer', subscriber: 'Subscriber' };
+export const TYPES = { seller: 'Seller', buyer: 'Buyer', subscriber: 'Subscriber', early_access: 'Early access' };
 const SOLD = "o.paid_at IS NOT NULL AND o.status NOT IN ('duplicate_refunded')";
 
 // A seller's stage, worked out from what they've actually done.
@@ -64,6 +66,13 @@ export async function allContacts(ctx) {
     ? new Map((await all(ctx.env, `SELECT id, buyer_name, buyer_email FROM orders WHERE id IN (${buyers.map(() => '?').join(',')})`, ...buyers.map((b) => b.last_id))).map((o) => [o.id, o]))
     : new Map();
   const subs = await all(ctx.env, 'SELECT id, name, phone, email, role, source, created_at, unsubscribed_at FROM newsletter_subscribers');
+  const early = await all(ctx.env, `SELECT a.id, a.name, a.role, a.phone, a.email, a.code, a.created_at, a.access_granted_at, a.unsubscribed_at, a.verified_at,
+      a.sequence_stopped_at, a.sequence_stopped_by,
+      (SELECT COUNT(*) FROM early_access b WHERE b.referred_by = a.id AND b.merged_into IS NULL) AS joined,
+      (SELECT COUNT(*) FROM early_access b WHERE b.referred_by = a.id AND b.verified_at IS NOT NULL AND b.merged_into IS NULL) AS verified,
+      (SELECT i.name FROM early_access i WHERE i.id = a.referred_by) AS invited_by,
+      (SELECT GROUP_CONCAT(m.code, ', ') FROM early_access m WHERE m.merged_into = a.id) AS merged_codes
+    FROM early_access a WHERE a.merged_into IS NULL`);
   const tags = await all(ctx.env, 'SELECT contact_key, tag FROM crm_tags ORDER BY tag');
   const activity = await all(ctx.env, 'SELECT contact_key, MAX(created_at) AS at FROM crm_activity GROUP BY contact_key');
   const openFollowUps = await all(ctx.env, "SELECT contact_key, COUNT(*) AS n, MIN(due_at) AS due FROM tasks WHERE contact_key IS NOT NULL AND status != 'done' GROUP BY contact_key");
@@ -119,6 +128,20 @@ export async function allContacts(ctx) {
     touch(c, n.created_at);
     remember(c);
   }
+  for (const m of early) {
+    const c = (m.phone && byKey.get(contactKey(m.phone))) || (m.email && byEmail.get(m.email.toLowerCase())) || get(contactKey(m.phone, m.email));
+    if (!c.name) c.name = m.name || '';
+    c.phone ||= m.phone || null;
+    c.email ||= m.email || null;
+    c.types.push('early_access');
+    c.early_access = { id: m.id, role: m.role, code: m.code, joined_at: m.created_at, friends_joined: m.joined, friends_using: m.verified,
+      invited_by: m.invited_by || null, access_granted_at: m.access_granted_at, subscribed: !m.unsubscribed_at, merged_codes: m.merged_codes || null,
+      sequence_stopped_at: m.sequence_stopped_at, sequence_stopped_by: m.sequence_stopped_by };
+    if (!c.opt_out_who) c.opt_out_who = `e${m.id}`;
+    born(c, m.created_at);
+    touch(c, m.created_at);
+    remember(c);
+  }
   // A subscriber merged into a seller/buyer by email keeps the seller/buyer's key; staff notes may use either.
   const aliases = new Map();
   for (const c of byKey.values()) {
@@ -149,6 +172,8 @@ export function filterContacts(list, q = {}) {
     if (q.tag && !c.tags.includes(q.tag)) return false;
     if (q.marketing === 'yes' && !c.marketing_ok) return false;
     if (q.follow_up === 'open' && !c.follow_ups) return false;
+    if (q.access === 'granted' && !c.early_access?.access_granted_at) return false;
+    if (q.access === 'waiting' && (!c.early_access || c.early_access.access_granted_at || c.seller)) return false;
     if (q.joined_days && (!c.created_at || Date.now() - new Date(c.created_at) > Number(q.joined_days) * DAY)) return false;
     if (text) {
       const hay = `${c.name} ${c.email || ''} ${c.seller?.business_name || ''} ${c.tags.join(' ')}`.toLowerCase();
@@ -225,7 +250,9 @@ export async function contactDetail(ctx, key) {
   const followUps = await all(ctx.env, `SELECT t.id, t.title, t.status, t.due_at, t.priority, s.name AS assignee_name FROM tasks t LEFT JOIN staff s ON s.id = t.assigned_to
     WHERE t.contact_key IN (${ph}) ORDER BY t.status = 'done', COALESCE(t.due_at, '9999')`, ...keys);
   const { opt_out_who, ...contact } = c;
-  return { contact, timeline: timeline.slice(0, 150), follow_ups: followUps.map((f) => ({ ...f, overdue: Boolean(f.due_at && f.status !== 'done' && new Date(f.due_at) < ctx.now()) })) };
+  const duplicates = c.early_access ? (await possibleDuplicates(ctx)).filter((d) => d.a.key === c.key || d.b.key === c.key) : [];
+  const sequence = c.early_access ? await memberProgress(ctx, c.early_access.id) : null;
+  return { contact, possible_duplicates: duplicates, sequence, timeline: timeline.slice(0, 150), follow_ups: followUps.map((f) => ({ ...f, overdue: Boolean(f.due_at && f.status !== 'done' && new Date(f.due_at) < ctx.now()) })) };
 }
 
 const log = (ctx, key, kind, body, author, refId = null) =>
@@ -282,13 +309,13 @@ export async function completeFollowUp(ctx, key, taskId, who) {
 }
 
 // The email staff write, in TrustGap's colours. {first_name} is replaced with the person's first name.
-function writtenEmail(ctx, { subject, body, firstName: fn, optOut }) {
+export function writtenEmail(ctx, { subject, body, firstName: fn, optOut, earlyAccess = false }) {
   const text = String(body).replace(/\{first_name\}/g, fn || 'there');
   const html = emailLayout(ctx, {
     preheader: text.slice(0, 110),
     heading: String(subject).replace(/\{first_name\}/g, fn || 'there'),
     body: textToHtml(text, { note: !optOut }),
-    footer: optOut ? `You’re getting this because you agreed to TrustGap news and offers. <a href="${esc(optOut)}" style="color:#4A5878">Stop these emails</a>.` : 'A message from the TrustGap team.',
+    footer: optOut ? `You’re getting this because ${earlyAccess ? 'you joined the TrustGap early-access list' : 'you agreed to TrustGap news and offers'}. <a href="${esc(optOut)}" style="color:#4A5878">Stop these emails</a>.` : 'A message from the TrustGap team.',
   });
   return { text: optOut ? `${text}\n\nDon’t want these? Stop them here: ${optOut}` : text, html };
 }
@@ -309,18 +336,21 @@ export async function emailContact(ctx, key, input, who) {
 
 // A group email (news, offers, a nudge to dormant sellers): only people who agreed to news and offers
 // and have an email, each with their own opt-out link. Sent in batches by the timer, like announcements.
+// Early-access members agreed to hear about early access and the launch: an email to the early-access
+// group may go to them (with an opt-out link) even without consent to general news and offers.
+const mayEmail = (c, filter = {}) => c.marketing_ok || (filter.type === 'early_access' && c.early_access?.subscribed);
 async function groupFor(ctx, input) {
   const list = filterContacts(await allContacts(ctx), input.filter || {});
-  return list.filter((c) => c.marketing_ok && c.email);
+  return list.filter((c) => mayEmail(c, input.filter) && c.email);
 }
 export async function previewGroupEmail(ctx, input) {
   const all_ = filterContacts(await allContacts(ctx), input.filter || {});
-  const to = all_.filter((c) => c.marketing_ok && c.email);
+  const to = all_.filter((c) => mayEmail(c, input.filter) && c.email);
   return {
     matching: all_.length,
     will_receive: to.length,
-    skipped_no_consent: all_.filter((c) => !c.marketing_ok).length,
-    skipped_no_email: all_.filter((c) => c.marketing_ok && !c.email).length,
+    skipped_no_consent: all_.filter((c) => !mayEmail(c, input.filter)).length,
+    skipped_no_email: all_.filter((c) => mayEmail(c, input.filter) && !c.email).length,
     sample: to.slice(0, 5).map((c) => ({ name: c.name, email: c.email })),
     email_ready: Boolean(ctx.env.RESEND_API_KEY || ctx.env.MAKE_WEBHOOK_URL),
   };
@@ -331,7 +361,7 @@ export async function sendGroupEmail(ctx, input, who) {
   const subject = requireLength(input.subject, 'Subject', 3, 120);
   const body = requireLength(input.body, 'Message', 5, 5000);
   const to = await groupFor(ctx, input);
-  if (!to.length) throw new UserError('No one in this group has agreed to news and offers by email.');
+  if (!to.length) throw new UserError('No one in this group has an email address and agreed to these emails.');
   const now = iso(ctx.now());
   const id = await insert(ctx.env, 'announcements', {
     kind: 'marketing', audiences: JSON.stringify(['crm']), channels: JSON.stringify(['email']), title: subject, body,
@@ -340,7 +370,7 @@ export async function sendGroupEmail(ctx, input, who) {
   const rows = [];
   for (const c of to) {
     const optOut = c.opt_out_who ? await optOutUrl(ctx, c.opt_out_who) : null;
-    const mail = writtenEmail(ctx, { subject, body, firstName: firstName(c.name), optOut });
+    const mail = writtenEmail(ctx, { subject, body, firstName: firstName(c.name), optOut, earlyAccess: !c.marketing_ok });
     rows.push(insertStmt(ctx.env, 'outbox', {
       event: 'crm_group_email', announcement_id: id, to_email: c.email, sms: mail.text, email_subject: subject.replace(/\{first_name\}/g, firstName(c.name) || 'there'),
       email_body: mail.text, email_html: mail.html, status: 'queued', created_at: now,
@@ -350,6 +380,15 @@ export async function sendGroupEmail(ctx, input, who) {
   for (let i = 0; i < rows.length; i += 50) await ctx.env.DB.batch(rows.slice(i, i + 50));
   ctx.waitUntil(sendQueued(ctx));
   return { id, queued: to.length };
+}
+
+// Soft launch: let an early-access member in before the public launch (SMS and email with the link).
+export async function grantEarlyAccess(ctx, key, who) {
+  const c = await findContact(ctx, key);
+  if (!c.early_access) throw new UserError('This contact isn’t on the early-access list.');
+  await grantAccess(ctx, c.early_access.id, who);
+  await log(ctx, c.key, 'note', `Let in before launch (soft launch)${ctx.config.softLaunch ? '' : '. Note: SOFT_LAUNCH is off, so sign-up is open to everyone anyway'}`, who.actor);
+  return contactDetail(ctx, c.key);
 }
 
 // The CRM's front page.
@@ -364,6 +403,7 @@ export async function crmDashboard(ctx) {
   const due = await first(ctx.env, `SELECT SUM(CASE WHEN due_at < ? THEN 1 ELSE 0 END) AS overdue, SUM(CASE WHEN due_at >= ? AND due_at < ? THEN 1 ELSE 0 END) AS today, COUNT(*) AS open
     FROM tasks WHERE contact_key IS NOT NULL AND status != 'done'`, iso(now), iso(now), new Date(now.getTime() + DAY).toISOString());
   const recent = await all(ctx.env, 'SELECT contact_key, kind, body, author, created_at FROM crm_activity ORDER BY id DESC LIMIT 12');
+  const duplicates = await possibleDuplicates(ctx);
   const names = new Map(list.map((c) => [c.key, c.name || c.phone || c.email]));
   return {
     contacts: list.length,
@@ -376,6 +416,7 @@ export async function crmDashboard(ctx) {
     sales_30d: { orders: sales.n, value: sales.value },
     follow_ups: { open: due.open || 0, overdue: due.overdue || 0, today: due.today || 0 },
     recent: recent.map((a) => ({ ...a, name: names.get(a.contact_key) || a.contact_key })),
+    possible_duplicates: duplicates,
   };
 }
 
@@ -393,3 +434,65 @@ export async function sellerPipeline(ctx) {
 }
 
 export { normalisePhone };
+
+// ---------------------------------------------------------------- duplicates on the early-access list
+// The same person can join twice: a WhatsApp number in one form, only an email in another (the ad
+// pages have one box for either). Two early-access entries with the same name, where neither has a
+// phone or email that contradicts the other, are shown as possible duplicates for the team to merge.
+const sameName = (x) => String(x || '').trim().toLowerCase().replace(/\s+/g, ' ');
+export async function possibleDuplicates(ctx) {
+  const list = (await allContacts(ctx)).filter((c) => c.early_access && c.name);
+  const byName = new Map();
+  for (const c of list) {
+    const k = sameName(c.name);
+    if (!byName.has(k)) byName.set(k, []);
+    byName.get(k).push(c);
+  }
+  const pairs = [];
+  const brief = (c) => ({ key: c.key, id: c.early_access.id, name: c.name, phone: c.phone, email: c.email, code: c.early_access.code,
+    joined_at: c.early_access.joined_at, role: c.early_access.role, types: c.types });
+  for (const group of byName.values()) {
+    for (let i = 0; i < group.length; i++) {
+      for (let j = i + 1; j < group.length; j++) {
+        const [x, y] = [group[i], group[j]];
+        if ((x.phone && y.phone) || (x.email && y.email && x.email.toLowerCase() !== y.email.toLowerCase())) continue;
+        // The older entry is kept by default.
+        const [a, b] = x.early_access.joined_at <= y.early_access.joined_at ? [x, y] : [y, x];
+        pairs.push({ a: brief(a), b: brief(b) });
+      }
+    }
+  }
+  return pairs.slice(0, 50);
+}
+
+// Merges two early-access entries (by their CRM keys): the first is kept. Notes, tags and follow-ups on
+// the second move to the kept one; the second entry's invite code keeps working.
+export async function mergeContacts(ctx, keepKey, dropKey, who) {
+  const keep = await findContact(ctx, keepKey);
+  const drop = await findContact(ctx, dropKey);
+  if (!keep.early_access || !drop.early_access) throw new UserError('Only two early-access entries can be merged here.');
+  if (drop.types.some((t) => t !== 'early_access')) throw new UserError('The second entry is also a seller, buyer or subscriber. Keep that one and merge the other into it.');
+  const { keep: kept } = await mergeMembers(ctx, keep.early_access.id, drop.early_access.id);
+  const newKey = (await allContacts(ctx)).find((c) => c.early_access?.id === kept.id)?.key || keepKey;
+  const oldKeys = [...new Set([...keysOf(drop), ...keysOf(keep)])].filter((k) => k !== newKey);
+  if (oldKeys.length) {
+    const ph = oldKeys.map(() => '?').join(',');
+    await ctx.env.DB.batch([
+      ctx.env.DB.prepare(`UPDATE crm_activity SET contact_key = ? WHERE contact_key IN (${ph})`).bind(newKey, ...oldKeys),
+      ctx.env.DB.prepare(`UPDATE OR IGNORE crm_tags SET contact_key = ? WHERE contact_key IN (${ph})`).bind(newKey, ...oldKeys),
+      ctx.env.DB.prepare(`DELETE FROM crm_tags WHERE contact_key IN (${ph})`).bind(...oldKeys),
+      ctx.env.DB.prepare(`UPDATE tasks SET contact_key = ? WHERE contact_key IN (${ph})`).bind(newKey, ...oldKeys),
+    ]);
+  }
+  await log(ctx, newKey, 'note', `Merged with a second early-access entry (${[drop.phone, drop.email].filter(Boolean).join(', ')}, code ${drop.early_access.code}). That code still works and counts for this person.`, who.actor);
+  return contactDetail(ctx, newKey);
+}
+
+// The team stops (or restarts) the early-access email sequence for one person.
+export async function stopSequence(ctx, key, stop, who) {
+  const c = await findContact(ctx, key);
+  if (!c.early_access) throw new UserError('This contact isn’t on the early-access list.');
+  await setStopped(ctx, c.early_access.id, stop, who);
+  await log(ctx, c.key, 'note', stop ? 'Early-access email sequence stopped for this person' : 'Early-access email sequence restarted for this person', who.actor);
+  return contactDetail(ctx, c.key);
+}

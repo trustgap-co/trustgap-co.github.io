@@ -1,8 +1,8 @@
-import { Router, json, corsHeaders, readBody, UserError } from './lib/http.js';
+import { Router, json, corsHeaders, readBody, UserError, MAX_BODY_BYTES, tooLarge } from './lib/http.js';
 import { createContext } from './context.js';
 import { createNotifier } from './providers/notify/make.js';
 import { loadConfig } from './config.js';
-import { enforceLimits } from './lib/limits.js';
+import { enforceLimits, floodGuard } from './lib/limits.js';
 import { publicRoutes } from './routes/public.js';
 import { sellerRoutes } from './routes/seller.js';
 import { adminRoutes, riderRoutes } from './routes/admin.js';
@@ -38,11 +38,14 @@ export default {
       // Collapse repeated slashes so "…workers.dev//api/…" still finds its route.
       const match = router.match(request.method, url.pathname.replace(/\/{2,}/g, '/'));
       if (!match) throw new UserError('Not found', 404);
+      // Webhooks from the payment and delivery partners are never turned away here.
+      if (!url.pathname.startsWith('/webhooks/')) await floodGuard(env, request);
       if (url.pathname !== '/api/health') await ensureSchema(env); // creates/updates tables on first use
       // The health check and admin login/health build a minimal context, so they still work (and can
       // report the problem) when a provider setting is broken.
       const ctx = MINIMAL_CONTEXT.has(url.pathname) ? minimalContext(env, execCtx) : createContext(env, execCtx);
       await enforceLimits(ctx, request, request.method, url.pathname.replace(/\/{2,}/g, '/'));
+      if (Number(request.headers.get('Content-Length') || 0) > MAX_BODY_BYTES) throw tooLarge();
       // Signed webhooks are checked against the exact bytes that were sent.
       const raw = request.method === 'POST' && url.pathname.startsWith('/webhooks/') ? await request.clone().text() : null;
       const body = request.method === 'POST' ? await readBody(request) : {};

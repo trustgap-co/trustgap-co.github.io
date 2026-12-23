@@ -8,11 +8,11 @@ import { parsePhotos } from '../lib/photos.js';
 import { nairaToKobo } from '../lib/money.js';
 import { normaliseState } from '../lib/states.js';
 import { UserError, CONDITIONS, EXPIRY_OPTIONS, INSPECTION_OPTIONS, iso, str, requireLength } from './common.js';
+import { photoDataUrl, photoKeys, dropUnusedPhotos } from '../lib/photo-store.js';
 
 export const MAX_TEMPLATES = 50;
 const PAYERS = ['buyer', 'seller', 'split'];
 
-const toDataUrl = (row) => `data:${row.mime};base64,${btoa(Array.from(new Uint8Array(row.data), (b) => String.fromCharCode(b)).join(''))}`;
 
 // The form values a template keeps. Checked here as a new link would check them, so a template can't
 // hold something the form would refuse later.
@@ -80,8 +80,8 @@ export async function listTemplates(ctx, seller) {
   const rows = await all(ctx.env, 'SELECT * FROM deal_templates WHERE seller_id = ? AND deleted_at IS NULL ORDER BY COALESCE(last_used_at, updated_at) DESC', seller.id);
   const out = [];
   for (const t of rows) {
-    const thumb = await first(ctx.env, 'SELECT mime, data FROM template_photos WHERE template_id = ? ORDER BY position LIMIT 1', t.id);
-    out.push({ ...view(t), thumb: thumb ? toDataUrl(thumb) : null });
+    const thumb = await first(ctx.env, 'SELECT mime, data, sha256, in_r2 FROM template_photos WHERE template_id = ? ORDER BY position LIMIT 1', t.id);
+    out.push({ ...view(t), thumb: thumb ? await photoDataUrl(ctx.env, thumb) : null });
   }
   return out;
 }
@@ -89,7 +89,8 @@ export async function listTemplates(ctx, seller) {
 // With its photos as data URLs (the form shows them; they're only sent back if replaced).
 export async function getTemplate(ctx, seller, id) {
   const t = await ownTemplate(ctx, seller, id);
-  const photos = (await all(ctx.env, 'SELECT mime, data FROM template_photos WHERE template_id = ? ORDER BY position', t.id)).map(toDataUrl);
+  const rows = await all(ctx.env, 'SELECT mime, data, sha256, in_r2 FROM template_photos WHERE template_id = ? ORDER BY position', t.id);
+  const photos = (await Promise.all(rows.map((r) => photoDataUrl(ctx.env, r)))).filter(Boolean);
   return view(t, photos);
 }
 
@@ -133,25 +134,29 @@ export async function saveTemplate(ctx, seller, input, id = null) {
     templateId = await insert(ctx.env, 'deal_templates', { seller_id: seller.id, name, fields: JSON.stringify(fields), photo_count: photoCount, created_at: now, updated_at: now });
   }
   if (photos.length) {
+    const old = await photoKeys(ctx.env, 'SELECT sha256, in_r2 FROM template_photos WHERE template_id = ?', templateId);
     await ctx.env.DB.batch([
       stmt(ctx.env, 'DELETE FROM template_photos WHERE template_id = ?', templateId),
       ...photos.map((ph, i) => stmt(ctx.env,
         'INSERT INTO template_photos (template_id, position, mime, data, sha256, bytes, phash, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
         templateId, i + 1, ph.mime, ph.data, ph.sha256, ph.bytes, ph.phash, now)),
     ]);
+    await dropUnusedPhotos(ctx.env, old);
   } else if (fromDeal) {
-    await run(ctx.env, `INSERT INTO template_photos (template_id, position, mime, data, sha256, bytes, phash, created_at)
-      SELECT ?, position, mime, data, sha256, bytes, phash, ? FROM deal_photos WHERE deal_id = ?`, templateId, now, fromDeal.id);
+    await run(ctx.env, `INSERT INTO template_photos (template_id, position, mime, data, sha256, bytes, phash, in_r2, created_at)
+      SELECT ?, position, mime, data, sha256, bytes, phash, in_r2, ? FROM deal_photos WHERE deal_id = ?`, templateId, now, fromDeal.id);
   }
   return getTemplate(ctx, seller, templateId);
 }
 
 export async function deleteTemplate(ctx, seller, id) {
   const t = await ownTemplate(ctx, seller, id);
+  const old = await photoKeys(ctx.env, 'SELECT sha256, in_r2 FROM template_photos WHERE template_id = ?', t.id);
   await ctx.env.DB.batch([
     stmt(ctx.env, 'UPDATE deal_templates SET deleted_at = ? WHERE id = ?', iso(ctx.now()), t.id),
     stmt(ctx.env, 'DELETE FROM template_photos WHERE template_id = ?', t.id),
   ]);
+  await dropUnusedPhotos(ctx.env, old);
   return { ok: true };
 }
 
