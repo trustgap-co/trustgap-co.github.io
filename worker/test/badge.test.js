@@ -31,3 +31,33 @@ test('badge: a registered business shows its CAC name', () => {
   assert.equal(b.verified_business_name, 'ADA GADGETS LTD');
   assert.equal(badgeFor(cfg, verified, {}).verified_business_name, null);
 });
+
+test('badge: higher levels count different buyers, not repeat or tiny orders', () => {
+  // 30 completed orders, but only 4 from different buyers with real amounts: still Verified seller.
+  const b = badgeFor(cfg, verified, { completed: 30, badge_orders: 4, decided_against: 0 });
+  assert.equal(b.level, 1);
+  assert.equal(b.next.completed_needed, 1);
+  assert.equal(badgeFor(cfg, verified, { completed: 30, badge_orders: 5, decided_against: 0 }).level, 2);
+});
+
+test('badge: the same buyer, the seller themselves and orders under ₦2,000 don’t count', async () => {
+  const { boot, onboardSeller, createDeal, buyerPays, BUYER, SELLER } = await import('./helpers.js');
+  const t = boot();
+  const seller = await onboardSeller(t);
+  const complete = () => t.db("UPDATE orders SET status = 'completed' WHERE status != 'completed'");
+  const history = async () => (await t.get(`/api/deals/${(await createDeal(t, seller)).token}`)).data.deal.seller.history;
+  // The same buyer three times.
+  for (let i = 0; i < 3; i++) { await buyerPays(t, (await createDeal(t, seller)).token); await complete(); }
+  let h = await history();
+  assert.equal(h.completed, 3);
+  assert.equal(h.badge_orders, 1);
+  // A tiny order from a new buyer, and an order by the seller's own phone number.
+  await buyerPays(t, (await createDeal(t, seller)).token, { ...BUYER, buyer_phone: '08022222222' });
+  await t.db("UPDATE orders SET buyer_phone = (SELECT phone FROM sellers LIMIT 1), status = 'completed' WHERE status != 'completed'");
+  await buyerPays(t, (await createDeal(t, seller)).token, { ...BUYER, buyer_phone: '08033333333' });
+  await t.db("UPDATE orders SET amount = 150000, status = 'completed' WHERE status != 'completed'");
+  h = await history();
+  assert.equal(h.completed, 5);
+  assert.equal(h.badge_orders, 1);
+  assert.equal(SELLER.business_name, 'Bayo Kicks');
+});

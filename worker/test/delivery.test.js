@@ -272,7 +272,7 @@ describe('Fez', () => {
     const admin = (await adminLogin(t));
     const dispute = await t.one('SELECT * FROM disputes');
     const r = await t.post(`/api/admin/disputes/${dispute.id}/resolve`,
-      { buyer_refund: '1000', seller_payout: '0', seller_charge: '0', note: 'Torn sole in photos; item goes back.' }, admin);
+      { finding: 'other', automatable: 'no',  buyer_refund: '1000', seller_payout: '0', seller_charge: '0', note: 'Torn sole in photos; item goes back.' }, admin);
     assert.equal(r.data.waiting_for_return, true, JSON.stringify(r.data));
 
     const ret = (await t.get(`/api/seller/orders/${order.id}`, seller)).data.return;

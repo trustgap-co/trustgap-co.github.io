@@ -1,6 +1,8 @@
 name = "trustgap-api"
 main = "src/index.js"
 compatibility_date = "2025-09-01"
+# A terminal deploy keeps the Text variables set in the Cloudflare dashboard (they win over [vars] below).
+keep_vars = true
 
 [[d1_databases]]
 binding = "DB"
@@ -14,6 +16,21 @@ migrations_dir = "migrations"
 # binding = "PHOTOS"
 # bucket_name = "trustgap-photos"
 
+# Flood guard (lib/limits.js): Cloudflare counts requests per connection in memory and turns floods away
+# before the database is touched, so a script can't use up D1's daily writes. Counted per Cloudflare
+# location; `period` can only be 10 or 60 seconds. Set high on purpose: in Nigeria many phones share
+# one mobile-network address. These bindings only come with `npx wrangler deploy` (the dashboard can't
+# add them); without them the Worker skips this step and the D1 limits still apply.
+[[ratelimits]]
+name = "FLOOD_POST"
+namespace_id = "1101"
+simple = { limit = 60, period = 10 }
+
+[[ratelimits]]
+name = "FLOOD_ANY"
+namespace_id = "1102"
+simple = { limit = 600, period = 60 }
+
 [triggers]
 crons = ["*/5 * * * *"]
 
@@ -22,7 +39,8 @@ crons = ["*/5 * * * *"]
 [vars]
 TEST_MODE = "true"
 SITE_URL = "https://trustgap.co"
-API_URL = "https://trustgap-api.trustgap-co.workers.dev"
+API_URL = "https://api.trustgap.co"
+TURNSTILE_SITE_KEY = "0x4AAAAAAGrN6twgja8scFgY"  # public; the check starts once the TURNSTILE_SECRET_KEY secret is set
 ALLOWED_ORIGINS = "https://trustgap.co,https://www.trustgap.co,https://trustgap.pages.dev,https://trustgap-co.github.io"
 PAYMENT_PROVIDER = "mock"         # "escrowpay" once ESCROWPAY_API_KEY is set (or "flutterwave")
 IDENTITY_PROVIDER = "mock"        # "monnify" once MONNIFY_API_KEY / MONNIFY_SECRET_KEY are set (ignored with escrowpay)

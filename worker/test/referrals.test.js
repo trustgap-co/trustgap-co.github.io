@@ -104,6 +104,21 @@ describe('referrals', () => {
     const sellers = (await t.get('/api/admin/sellers', a)).data;
     assert.equal(sellers.top_referrers[0].active, 5);
   });
+
+  test('no monthly limit: a seller with 12 rewards this month still earns the next one', async () => {
+    const t = boot();
+    const ada = await onboardSeller(t);
+    const adaId = (await t.one('SELECT id FROM sellers')).id;
+    const now = new Date().toISOString();
+    for (let i = 0; i < 12; i++) {
+      const id = (await t.db("INSERT INTO sellers (full_name, business_name, phone, email, created_at) VALUES ('X Y', 'Shop', ?, 'x@y.z', '2026-01-01') RETURNING id", `+2348070002${String(i).padStart(2, '0')}0`))[0].id;
+      await t.db("INSERT INTO referrals (referrer_id, referred_id, status, rewarded_at, created_at) VALUES (?, ?, 'rewarded', ?, ?)", adaId, id, now, now);
+    }
+    const code = (await t.get('/api/seller/dashboard', ada)).data.referral.code;
+    const bob = await invitedSeller(t, code);
+    await completeOrder(t, bob, (await createDeal(t, bob)).token);
+    assert.equal((await t.one("SELECT status FROM referrals WHERE referred_id = (SELECT id FROM sellers WHERE phone = '+2348070000001')")).status, 'rewarded');
+  });
 });
 
 describe('ledger segments', () => {

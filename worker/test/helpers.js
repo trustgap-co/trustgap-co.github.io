@@ -16,6 +16,7 @@ export function boot(extraEnv = {}) {
   const env = {
     DB: new D1Shim(),
     TEST_MODE: 'true',
+    DISPATCH_PHOTOS: '0', // most tests book a pickup without photos; dispatch.test.js turns it on
     APP_SECRET: 'test-secret',
     ADMIN_PASSWORD: 'test-admin-password',
     SITE_URL: SITE,

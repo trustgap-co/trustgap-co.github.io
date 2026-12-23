@@ -134,9 +134,9 @@ describe('dispute fee: paid by whoever is at fault', () => {
     const t = boot();
     const { order, dispute } = await disputedOrder(t);
     const a = await admin(t);
-    assert.match((await t.post(`/api/admin/disputes/${dispute.id}/resolve`, { buyer_refund: '1', seller_payout: '0', note: 'Checking fault is required', fault: 'judge' }, a)).data.error, /at fault/);
+    assert.match((await t.post(`/api/admin/disputes/${dispute.id}/resolve`, { finding: 'other', automatable: 'no',  buyer_refund: '1', seller_payout: '0', note: 'Checking fault is required', fault: 'judge' }, a)).data.error, /at fault/);
     const r = await t.post(`/api/admin/disputes/${dispute.id}/resolve`,
-      { buyer_refund: String(order.amount / 100), seller_payout: '0', seller_charge: '0', fault: 'seller', note: 'Seller never shipped and stopped replying.' }, a);
+      { finding: 'other', automatable: 'no',  buyer_refund: String(order.amount / 100), seller_payout: '0', seller_charge: '0', fault: 'seller', note: 'Seller never shipped and stopped replying.' }, a);
     assert.equal(r.status, 200, JSON.stringify(r.data));
     const d = await t.one('SELECT * FROM disputes');
     assert.equal(d.fault, 'seller');
@@ -154,7 +154,7 @@ describe('dispute fee: paid by whoever is at fault', () => {
     const { order, dispute } = await disputedOrder(t);
     const a = await admin(t);
     const r = await t.post(`/api/admin/disputes/${dispute.id}/resolve`,
-      { buyer_refund: String(order.amount / 100), seller_payout: '0', seller_charge: '0', fault: 'buyer', note: 'Buyer cancelled before shipping; changed their mind.' }, a);
+      { finding: 'other', automatable: 'no',  buyer_refund: String(order.amount / 100), seller_payout: '0', seller_charge: '0', fault: 'buyer', note: 'Buyer cancelled before shipping; changed their mind.' }, a);
     assert.equal(r.status, 200, JSON.stringify(r.data));
     assert.equal((await t.one("SELECT amount FROM ledger WHERE kind = 'buyer_refund'")).amount, order.amount - N(1_800));
     assert.deepEqual(await t.db("SELECT amount, status FROM ledger WHERE kind = 'dispute_fee'"), [{ amount: N(1_800), status: 'success' }]);
@@ -167,7 +167,7 @@ describe('dispute fee: paid by whoever is at fault', () => {
     const { order, dispute } = await disputedOrder(t);
     const a = await admin(t);
     await t.post(`/api/admin/disputes/${dispute.id}/resolve`,
-      { buyer_refund: String(order.amount / 100), seller_payout: '0', seller_charge: '0', fault: 'courier', note: 'Courier lost the parcel in transit.' }, a);
+      { finding: 'other', automatable: 'no',  buyer_refund: String(order.amount / 100), seller_payout: '0', seller_charge: '0', fault: 'courier', note: 'Courier lost the parcel in transit.' }, a);
     assert.equal((await t.one("SELECT amount FROM ledger WHERE kind = 'buyer_refund'")).amount, order.amount);
     assert.equal(await t.one("SELECT * FROM ledger WHERE kind = 'dispute_fee'"), null);
   });

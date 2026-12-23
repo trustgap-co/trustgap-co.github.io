@@ -25,7 +25,7 @@ async function deliveredThenReported(t) {
 }
 
 const decide = (t, admin, dispute, body) => t.post(`/api/admin/disputes/${dispute.id}/resolve`,
-  { buyer_refund: '49957', seller_payout: '0', seller_charge: '6450', note: 'Photos show a torn sole. Item goes back to the seller.', ...body }, admin);
+  { finding: 'other', automatable: 'no',  buyer_refund: '49957', seller_payout: '0', seller_charge: '6450', note: 'Photos show a torn sole. Item goes back to the seller.', ...body }, admin);
 
 describe('returns after delivery', () => {
   test('a refund that needs the item back waits until the seller enters the return PIN', async () => {

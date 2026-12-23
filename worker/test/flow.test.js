@@ -321,10 +321,10 @@ describe('disputes', () => {
 
     const admin = await adminToken(t);
     const tooMuch = await t.post(`/api/admin/disputes/${dispute.id}/resolve`,
-      { buyer_refund: '50025', seller_payout: '1', seller_charge: '0', note: 'Testing the limit check here' }, admin);
+      { finding: 'other', automatable: 'no',  buyer_refund: '50025', seller_payout: '1', seller_charge: '0', note: 'Testing the limit check here' }, admin);
     assert.match(tooMuch.data.error, /cannot exceed/);
     const decided = await t.post(`/api/admin/disputes/${dispute.id}/resolve`,
-      { buyer_refund: '50025', seller_payout: '0', seller_charge: '7000', note: 'Rider photo shows size 40. Seller sent the wrong size.' }, admin);
+      { finding: 'other', automatable: 'no',  buyer_refund: '50025', seller_payout: '0', seller_charge: '7000', note: 'Rider photo shows size 40. Seller sent the wrong size.' }, admin);
     assert.equal(decided.data.waiting_for_return, true, 'the rider still has the parcel');
     assert.equal((await lastOrder(t)).status, 'disputed');
     assert.equal((await t.one('SELECT status FROM disputes')).status, 'awaiting_return');

@@ -69,7 +69,7 @@ describe('Customer Relations Admin', () => {
     }
     // She decides any dispute, recorded under her name.
     const r = await t.post(`/api/admin/disputes/${dispute.id}/resolve`,
-      { buyer_refund: String(order.amount / 100), seller_payout: '0', fault: 'seller', note: 'Seller never shipped; full refund.' }, nora);
+      { finding: 'other', automatable: 'no',  buyer_refund: String(order.amount / 100), seller_payout: '0', fault: 'seller', note: 'Seller never shipped; full refund.' }, nora);
     assert.equal(r.status, 200, JSON.stringify(r.data));
     assert.equal((await t.one('SELECT decided_by FROM disputes')).decided_by, 'team:Nora');
   });
@@ -82,7 +82,7 @@ describe('Customer Relations Admin', () => {
     assert.equal(task.status, 403);
     assert.match(task.data.error, /only the Customer Relations Admin or the admin/);
     const r = await t.post(`/api/admin/disputes/${big.dispute.id}/resolve`,
-      { buyer_refund: String(big.order.amount / 100), seller_payout: '0', fault: 'seller', note: 'Seller never shipped; full refund.' }, nora);
+      { finding: 'other', automatable: 'no',  buyer_refund: String(big.order.amount / 100), seller_payout: '0', fault: 'seller', note: 'Seller never shipped; full refund.' }, nora);
     assert.equal(r.status, 200, JSON.stringify(r.data));
   });
 
@@ -93,7 +93,7 @@ describe('Customer Relations Admin', () => {
     assert.deepEqual(alerts.map((a) => a.to_phone).sort(), ['+2348030000001', '+2348051112222']);
     assert.match(alerts[0].sms, new RegExp(`new dispute ${order.ref}-C${dispute.id}, "Item not delivered".*opened by the buyer.*admin/order.html\\?id=${order.id}`));
     await t.post(`/api/admin/disputes/${dispute.id}/resolve`,
-      { buyer_refund: String(order.amount / 100), seller_payout: '0', fault: 'courier', note: 'Courier lost the parcel in transit.' }, nora);
+      { finding: 'other', automatable: 'no',  buyer_refund: String(order.amount / 100), seller_payout: '0', fault: 'courier', note: 'Courier lost the parcel in transit.' }, nora);
     const told = await t.db("SELECT to_phone, sms FROM outbox WHERE event = 'staff_alert_decision'");
     assert.equal(told.length, 1);
     assert.equal(told[0].to_phone, '+2348030000001');

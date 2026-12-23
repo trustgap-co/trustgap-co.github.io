@@ -26,7 +26,7 @@ describe('refund transfer fee', () => {
     const dispute = await t.one('SELECT * FROM disputes');
     const admin = await adminLogin(t);
     const decided = await t.post(`/api/admin/disputes/${dispute.id}/resolve`,
-      { buyer_refund: '50025', seller_payout: '0', seller_charge: '0', note: 'Seller sent the wrong size, full refund.' }, admin);
+      { finding: 'other', automatable: 'no',  buyer_refund: '50025', seller_payout: '0', seller_charge: '0', note: 'Seller sent the wrong size, full refund.' }, admin);
     assert.equal(decided.status, 200, JSON.stringify(decided.data));
     const pin = (await t.get(`/api/seller/orders/${order.id}`, seller)).data.return.pin;
     assert.equal((await t.post(`/api/rider/${rt}/return-pin`, { pin })).status, 200);

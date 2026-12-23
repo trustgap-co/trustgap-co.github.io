@@ -148,7 +148,7 @@ describe('team members deciding disputes', () => {
     await t.post(`/api/track/${trackToken}/dispute`, { category: 'damaged', description: 'Sole is torn', photos: [PHOTO] });
     return { seller, order: await t.one('SELECT * FROM orders'), dispute: await t.one('SELECT * FROM disputes') };
   }
-  const DECISION = { buyer_refund: '0', seller_payout: '45000', seller_charge: '0', note: 'Photos show normal wear, not a defect. Seller is paid.' };
+  const DECISION = { finding: 'matches_listing', automatable: 'yes', buyer_refund: '0', seller_payout: '45000', seller_charge: '0', note: 'Photos show normal wear, not a defect. Seller is paid.' };
 
   test('only with a "Decide a dispute" task for that order, and only while it is open', async () => {
     const t = boot();
@@ -168,7 +168,7 @@ describe('team members deciding disputes', () => {
     assert.equal(view.disputes[0].photos.length, 1, 'she sees the evidence');
     assert.ok(!JSON.stringify(view).includes('refund_account'));
 
-    assert.match((await t.post(`/api/team/disputes/${dispute.id}/resolve`, { ...DECISION, seller_payout: '999999' }, token)).data.error, /cannot exceed/, 'same checks as admin');
+    assert.match((await t.post(`/api/team/disputes/${dispute.id}/resolve`, { finding: 'other', automatable: 'no',  ...DECISION, seller_payout: '999999' }, token)).data.error, /cannot exceed/, 'same checks as admin');
     const r = await t.post(`/api/team/disputes/${dispute.id}/resolve`, DECISION, token);
     assert.equal(r.status, 200, JSON.stringify(r.data));
     assert.equal((await t.one('SELECT status FROM orders')).status, 'completed');
@@ -189,7 +189,7 @@ describe('team members deciding disputes', () => {
     const token = await readyMember(t);
     const { order, dispute } = await disputedOrder(t);
     await t.post('/api/admin/tasks', { title: 'Decide', kind: 'decide_dispute', assigned_to: staff.id, order_ref: order.ref }, admin);
-    const r = await t.post(`/api/team/disputes/${dispute.id}/resolve`, { buyer_refund: '49957', seller_payout: '0', seller_charge: '6450', note: 'Torn sole in photos; item goes back.' }, token);
+    const r = await t.post(`/api/team/disputes/${dispute.id}/resolve`, { finding: 'other', automatable: 'no',  buyer_refund: '49957', seller_payout: '0', seller_charge: '6450', note: 'Torn sole in photos; item goes back.' }, token);
     assert.equal(r.data.waiting_for_return, true);
     assert.equal((await t.one('SELECT status, decided_by FROM disputes')).decided_by, 'team:Ada Customer');
     await t.post(`/api/admin/returns/${(await t.one('SELECT id FROM returns')).id}/received`, {}, admin);

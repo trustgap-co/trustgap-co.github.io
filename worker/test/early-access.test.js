@@ -174,3 +174,40 @@ test('CRM: early-access members are contacts, can be filtered and emailed as a g
   const one = await t.post('/api/admin/crm/contact/email', { key: '+2348020000001', subject: 'Quick question', body: 'Hi {first_name}, what do you sell?' }, admin);
   assert.equal(one.status, 200, JSON.stringify(one.data));
 });
+
+test('one person, one early-access row: the survey then the early-access form, or a form sent twice', async () => {
+  const t = boot(HOOK);
+  // From an ad: the survey's first screen joins (Early access tab), then the finished survey (Survey tab).
+  await join(t, { name: 'Bola', phone: '+234 803 999 8888' });
+  await t.post('/api/leads', { form: 'survey', submission_id: 'sv-b', early_access: 'yes', name: 'Bola', phone: '08039998888' });
+  assert.deepEqual(sheet.map((r) => [r.form, r.phone, r.repeat]), [['early_access', '+2348039998888', 'no'], ['survey', '+2348039998888', 'yes']]);
+  // The early-access form again (another page, another day): nothing new, so no second row.
+  const again = await join(t, { name: 'Bola', phone: '0803 999 8888' });
+  assert.equal(again.data.duplicate, true);
+  assert.equal(again.data.invite.code, sheet[0].invite_code);
+  assert.equal(sheet.length, 2);
+  // Organic survey first (Survey tab only), then the early-access form: that one is their first Early access row.
+  sheet.length = 0;
+  await t.post('/api/leads', { form: 'survey', submission_id: 'sv-a', early_access: 'yes', name: 'Ada', phone: '08031112222', email: 'ada@example.com' });
+  await join(t, { name: 'Ada', phone: '08031112222' });
+  await join(t, { name: 'Ada', email: 'ada@example.com' });
+  assert.deepEqual(sheet.map((r) => [r.form, r.repeat, r.invite_code === sheet[0].invite_code]), [['survey', 'no', true], ['early_access', 'yes', true]]);
+  assert.equal((await t.one('SELECT COUNT(*) n FROM early_access')).n, 2);
+});
+
+test('a WhatsApp number once and only an email next time, on the same phone: one member, one CRM contact', async () => {
+  const t = boot(HOOK);
+  await join(t, { name: 'Chidi', phone: '08035556666' });
+  // The website sends what this phone gave before as known_phone; it never reaches the sheet.
+  const r = await join(t, { name: 'Chidi', email: 'chidi@example.com', known_phone: '+2348035556666' });
+  assert.equal(r.data.duplicate, undefined, 'a new email is news: the row goes, marked as a repeat');
+  assert.equal(sheet.at(-1).repeat, 'yes');
+  assert.ok(sheet.every((row) => !('known_phone' in row) && !('known_email' in row)));
+  assert.deepEqual(await t.db('SELECT phone, email FROM early_access'), [{ phone: '+2348035556666', email: 'chidi@example.com' }]);
+  // Without the hint (another phone), an email alone is a new member as before.
+  await join(t, { name: 'Chidi', email: 'other@example.com' });
+  assert.equal((await t.one('SELECT COUNT(*) n FROM early_access')).n, 2);
+  // An email another member already has is never moved onto this one.
+  await join(t, { name: 'Chidi', phone: '08035556666', email: 'other@example.com' });
+  assert.equal((await t.one("SELECT email FROM early_access WHERE phone = '+2348035556666'")).email, 'chidi@example.com');
+});
