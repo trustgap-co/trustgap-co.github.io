@@ -14,6 +14,9 @@ GitHub Pages (docs/)  ──calls──▶  Cloudflare Worker (worker/)  ──�
 
 Steps 1–7 set up the server and partners; steps 8–9 the website's content and analytics.
 
+**Every Worker setting** (variables, secrets and bindings, with defaults) is listed in one table at the
+end: see "Every Worker setting (complete reference)".
+
 ## 1. Cloudflare Worker and D1 database (from the Cloudflare dashboard)
 
 The same way as CEA: create the Worker, paste the code, set the keys. The code is ready-made in
@@ -321,6 +324,22 @@ Microfinance Bank** (each account number lasts 30 minutes); the money stays ther
 instructs a **release** (when the buyer accepts, or the inspection window ends) or a **refund**. There is
 no card payment.
 
+**What the signed agreement requires (built in)**
+- **Option 2, "Secured by EscrowPay" (clause 5.1).** The payment step and the account-number box show
+  EscrowPay's mark (from its brand pack, saved in `docs/assets/images/escrowpay/`, never recoloured or
+  below 40px tall), with EscrowPay's funds wording word for word directly beneath it. Both only show
+  when `PAYMENT_PROVIDER = escrowpay`. If EscrowPay updates its brand pack, replace the six PNG files.
+- **₦3,000,000 per deal (Tier 1, Schedule 1).** That is what the buyer pays, fees and delivery
+  included. A seller whose deal would go over is told how much to lower it. When EscrowPay moves
+  TrustGap to Tier 2, set `TRANSACTION_LIMIT_NAIRA = 20000000`.
+- **90-day holding limit (clauses 3.8 and 3.9).** Money must be released or refunded within 90 days
+  of payment, disputes or not. The timers text `ADMIN_ALERT_PHONE` (and the Customer Relations
+  Admin) at day 60, 80, 87 and 90 for each order still held, and Admin → Orders lists every order held
+  45 days or more, with days left. Change the days with `HOLD_ALERT_DAYS` (e.g. `50,70,85,90`).
+- **TrustGap fee cap ₦50,000.** At most ₦50,000 (4%, at least ₦1,000), so no deal up to ₦3,000,000
+  costs TrustGap more than it earns. Each deal keeps the fee it was priced with, so links made before
+  the change keep the ₦30,000 cap.
+
 - **Paying the seller is two steps.** A release only moves the money into **TrustGap's EscrowPay wallet**
   (TrustGap's share stays there as commission). TrustGap then makes a **payout** from the wallet to the
   seller's verified bank account, for exactly the seller's amount (less anything they owe, which stays in
@@ -388,6 +407,44 @@ BVN `22222222222`, `…24`, `…26`, all born **1990-01-15**; a seller's payout 
 checks let those through with a test key only. In the sandbox the buyer's payment is made on EscrowPay's
 hosted checkout page (test mode); buyers never see that page in real use.
 
+**When a partner refuses because of TrustGap's account** (EscrowPay wallet too low for ID checks, a key
+refused, a setting missing): buyers and sellers see only "a problem on our side, not anything you did",
+no attempt is used up, and `ADMIN_ALERT_PHONE` (and the Customer Relations Admin) get one SMS an hour
+saying what to fix, e.g. "EscrowPay wallet is too low … Top it up now". Partners' raw replies are never
+shown on customer pages; the full text is in Cloudflare → the Worker → Logs. **Identity tries (EscrowPay's advice):** an individual seller chooses NIN or BVN and gets 2 tries with
+each (`ID_ATTEMPTS`, default 2); a business gets 2 CAC tries. NIMC's record and the bank's record can
+differ, so one may match when the other doesn't. When every try is used, the Customer Relations Admin
+gets a high-priority task (or `ADMIN_ALERT_PHONE` an SMS if there's no team yet) to call the seller.
+Each failed try's exact reason is on Admin → Sellers → History; "Reset ID attempts" gives new tries.
+Every live check that reaches the registry costs ₦80, pass or fail, and isn't refunded.
+
+**Keep the EscrowPay
+wallet topped up**: each live NIN or BVN check costs ₦80 and a CAC check ₦100.
+
+## 6a. Switching payment company safely
+
+Every order records the payment company that took its money (`payment_provider` on the order, and on
+seller debt payments). Checks, releases, payouts and refunds for that order always go back to that same
+company, even after you change `PAYMENT_PROVIDER`. Orders made before this was added are stamped with
+the company in use by the next timer run.
+
+To switch:
+
+1. Add the new company's keys and set `PAYMENT_PROVIDER` to it. New orders use it straight away.
+2. **Keep the old company's keys** (for example `ESCROWPAY_API_KEY` and `ESCROWPAY_WEBHOOK_SECRET`, or
+   `FLW_SECRET_KEY`) and its webhook address until all its orders are completed or refunded. Its
+   notifications keep being handled while the keys are there.
+3. If the old keys are removed too early, that company's payouts and refunds don't go anywhere else:
+   they fail with a clear reason, and after 3 tries the admin gets the usual “needs attention” SMS. Put
+   the keys back and retry from Admin → Ledger.
+4. Going back is the same: change `PAYMENT_PROVIDER` back. Orders already taken by the other company stay
+   with it.
+
+What each company can do (cards or transfer only, settlement wait, account-number lifetime, item limit,
+its own identity checks, charges for the ledger) is described in one place,
+`worker/src/providers/payments/profiles.js`. Adding a company means a new entry there, an adapter file
+in the same folder and its webhook handler; the rest of the Worker asks the profile, not the name.
+
 ## 6b. Flutterwave (Collect-and-Transfer), the earlier option
 
 Flutterwave confirmed this model: TrustGap is the **primary merchant** (not an escrow provider).
@@ -397,17 +454,17 @@ pays sellers with the **Transfers API** once delivery is confirmed. The app alre
 - **Pricing** covers Flutterwave's costs: "TrustGap fee" (1.5% up to ₦200,000, then 1%, maximum ₦15,000:
   `FEE_PERCENT`, `FEE_TIER_NAIRA`, `FEE_PERCENT_ABOVE`, `FEE_CAP_NAIRA`) plus "Payment processing"
   (Flutterwave's 2% on collections, which Flutterwave caps at ₦2,000 per payment, and the ₦53.75 + VAT
-  payout fee, passed on at cost). **If you typed `FEE_CAP_NAIRA = 3000` or `MAX_DEAL_NAIRA = 300000` into
-  Cloudflare earlier, delete them** (or set 15000 and 1000000): typed values win over the new defaults,
-  and Admin → Orders warns you while they're there. Other revenue settings, all optional:
+  payout fee, passed on at cost). **Delete any old `FEE_CAP_NAIRA` or `MAX_DEAL_NAIRA` you typed
+  into Cloudflare**: typed values win over the defaults (now ₦50,000 and ₦3,000,000), and Admin → Orders
+  warns you while they're there. Other revenue settings, all optional:
   `DELIVERY_MARGIN_PERCENT` (15), `DELIVERY_MARGIN_MIN_NAIRA` (500) and `DELIVERY_MARGIN_CAP_NAIRA` (2000) for TrustGap's delivery price on
   Fez; `DISPUTE_FEE_NAIRA` (15000, `0` = off), `DISPUTE_FEE_PERCENT` (4) and `DISPUTE_FEE_MIN_NAIRA`
-  (1000); `MAX_DEAL_NAIRA` (1000000). Change `FEE_CAP_NAIRA`, `PROCESSING_PERCENT`, `PROCESSING_CAP_NAIRA` or `PAYOUT_FEE_NAIRA` (Text variables in
-  Cloudflare) if you change your cap or your merchant agreement differs; `0` means no cap.
+  (1000); `MAX_DEAL_NAIRA` (3000000). Each payment company's charges are built into the code
+  (worker/src/providers/payments/profiles.js), so there are no processing variables to set.
   `MIN_PRICE_DELIVERY_MULTIPLE` (default 2): the item price must be at least that many times the delivery
   fee, so a refused correct item's two delivery trips are always covered by what the buyer paid (`0` = off).
   **Check the ₦2,000 cap against your own Flutterwave pricing** (Dashboard, Settings, Fees): if your account
-  has no cap, set `PROCESSING_CAP_NAIRA` to `0`, or buyers will be charged less than Flutterwave takes.
+  differs, change Flutterwave's charges in worker/src/providers/payments/profiles.js.
 - **Payouts wait for settlement**: a payout is scheduled for the next working day after the buyer
   paid (`SETTLEMENT_HOURS`), so it never fails for lack of wallet balance.
 - **No double payouts**: every transfer uses a fixed reference (`TGT-<ledger id>-<attempt>`) as
@@ -490,6 +547,81 @@ Still to ask Flutterwave (their integrations team offered a walkthrough):
 - Can a transfer that **failed** be retried with the same reference, or must it be new? (The app
   assumes new.)
 
+## 6b. Payluk (built, switched off)
+
+Payluk is ready in the Worker but **off**: nothing changes until you set `PAYMENT_PROVIDER = payluk`.
+It has only been tested against a fake Payluk so far, so do the staging run below first.
+
+**How the money moves (fee design B, "additional fee")**
+- Each order gets one Payluk escrow, made for the seller. It holds the seller's amount plus a small
+  allowance for Payluk's payout fee (`PAYLUK_PAYOUT_FEE_NAIRA`, ₦100).
+- Payluk's own fee (2%, capped at ₦10,000) is set to "buyer pays".
+- TrustGap's share (the TrustGap fee and delivery, **less** Payluk's fee) goes on as the escrow's
+  "additional fee", which Payluk takes no cut of. The buyer pays exactly TrustGap's total, and the
+  seller gets exactly their amount. Payluk's fee comes out of TrustGap's share.
+- If Payluk would ask the buyer for any other amount, no account number is shown. The order's
+  timeline says why (usually a commission left on in Payluk's dashboard).
+- When the deal ends, TrustGap tells Payluk the outcome once:
+  - the buyer accepted or the inspection time ended: "confirm" for the buyer;
+  - a full refund: "refunded";
+  - a split after a dispute: "split".
+- Payluk credits the seller's and/or buyer's Payluk wallet. The Worker then pays each of them out to
+  their bank account, using the reference for that attempt (`TGT-…`).
+- Payluk's fee is never refunded, and the additional fee goes back in full or not at all. When a
+  refund needs more than Payluk returns, the payout stops as **needs attention**, and you get an SMS
+  and a note on the order. The same happens when money is left in a wallet. Nothing is guessed.
+
+**In Payluk's dashboard**
+1. Set TrustGap's **commission to 0%**. TrustGap's share is the additional fee.
+2. Point the webhook URL to `https://<your API>/webhooks/payluk`.
+
+**Cloudflare → Worker → Settings → Variables**
+
+| Name | Type | Value |
+| --- | --- | --- |
+| `PAYMENT_PROVIDER` | text | `payluk` (only when you're ready to switch) |
+| `PAYLUK_SECRET_KEY` | **secret** | `sk_test_…` from the Payluk dashboard (staging) |
+| `PAYLUK_WEBHOOK_SECRET` | **secret** | only if Payluk gives you a separate one; otherwise the secret key is used |
+| `PAYLUK_HOUSE_EMAIL` | text | TrustGap's accounts email (Payluk checks bank accounts for a customer; this makes TrustGap's own) |
+| `PAYLUK_HOUSE_PHONE` | text | TrustGap's accounts phone |
+| `IDENTITY_PROVIDER` | text | `monnify` (Payluk doesn't verify sellers) |
+| `PAYLUK_ACCOUNT_PATH` | text | **only if needed**: the path of Payluk's "account number for an escrow" call, with `{token}` for the payment token. The default is `/escrow/payment-account/{token}`. **Confirm the real one with Payluk.** |
+| `PAYLUK_PAYOUT_FEE_NAIRA` | text | optional, default `100` |
+| `PAYLUK_FEE_PERCENT`, `PAYLUK_FEE_CAP_NAIRA` | text | optional, defaults `2` and `10000` (only a check; the fee Payluk returns is the one used) |
+| `PAYLUK_API_BASE` | text | optional; test keys use `https://staging.api.payluk.ng/v1`, live keys use `https://api.payluk.ng/v1` |
+
+A live key (`sk_live_…`) stays locked until `ALLOW_LIVE_PAYMENTS = true`. Admin → Settings check
+warns about anything missing.
+
+**Staging run (step 3)**
+1. Set the variables above with the **test** key, and `PAYMENT_PROVIDER = payluk`, on a test copy
+   (or out of hours), with `TEST_MODE = true`.
+2. As a seller: sign up, add a payout account (this checks the account through Payluk), and create a link.
+3. As a buyer: pay. Check that the account number shows on TrustGap's page and that the amount matches
+   the total. Pay it with Payluk's Test Bank (the link shows on the page in test mode).
+4. Check that the order turns **paid** within a minute (webhook) or 5 minutes (timer).
+5. Book delivery, deliver, and accept. Check that the seller's payout shows **paid**. In Payluk's
+   dashboard, the seller's wallet should be about ₦50 and TrustGap's wallet should hold its share.
+6. Do a second order and refund it from admin. Check that the SMS about Payluk's fee arrives.
+7. Send me anything that differs (field names in Payluk's answers especially), and I'll adjust the
+   adapter.
+
+**Still to confirm with Payluk (in writing)**
+- The exact call that returns the account number for an escrow, and how long live account numbers last.
+- Can TrustGap top up a full refund (Payluk's fee is kept) from its merchant wallet into a buyer's wallet?
+- Can part of the additional fee be refunded, or can money move from a customer's wallet to TrustGap's?
+  This is needed for change-of-mind charges and for recovering what sellers owe.
+- Can a payment Payluk sends back (wrong amount) be paid out from the buyer's wallet to their bank by TrustGap?
+- With 0% commission, is the ₦10,000 cap all Payluk's own?
+- Q1, Q2, Q6 and Q8 from the call: TrustGap can release after the inspection time; buyers need no account
+  or ID; payouts arrive in a few hours with no OTP; Safe Haven MFB holds the funds.
+
+Card payments and paying a seller's debt by transfer aren't available with Payluk. What a seller owes
+comes off their next payout.
+
+The legal pages still name EscrowPay. Update them to Payluk / Safe Haven MFB **before** switching, with
+your lawyer's approval.
+
 ## 7. Fez Delivery
 
 Until Fez is switched on, `LOGISTICS_PROVIDER = "manual"`: your riders' cost comes from a simple table
@@ -506,6 +638,19 @@ With Fez (`worker/src/providers/logistics/fez.js`, built from Fez's API docs):
 | Seller marks the item packed | `POST /order` | Creates the Fez order: buyer's address/state/name/phone, `uniqueID` = TrustGap order ref, weight, fragile, pickup address/state, the seller as sender (`thirdparty`). No `CustToken`: **Fez makes its own delivery code** |
 | Fez status changes | your webhook → `GET /orders/{orderNo}` | The webhook is only a hint; the status is re-read from Fez. Picked-Up / Dispatched update tracking, **Delivered** starts the buyer's inspection window, **Returned** opens a dispute. The same reply carries Fez's code (`delivery_OTP`), which TrustGap stores encrypted |
 | Every 5 minutes | `GET /orders/{orderNo}` | Catches up any missed webhook |
+
+**Speed.** Three things help sellers get paid faster and buyers pay faster:
+- *Confirm reminders.* While the buyer is checking the item, TrustGap texts them "happy with order
+  TG-...? Confirm and the seller gets paid now" 2 hours after delivery, and again when 4 hours are
+  left (only when the window is long enough for both). About ₦5 each. `CONFIRM_REMINDERS` = `off`
+  stops them.
+- *Returning buyers.* On the pay page a buyer can tick "Remember my details on this phone". Next
+  time they see "Welcome back" and just confirm and pay. Only the name, phone, email, refund bank
+  and the account's last 4 digits are kept, on their own phone; TrustGap reuses the refund account
+  (already checked) from their earlier order.
+- *Admin → Speed.* How many buyers confirm early, the typical time from delivery to payout, how fast
+  disputes are decided (and how many are open over 24 hours), and how many buyers who reach the
+  payment step actually pay. All time, or choose dates.
 
 **Referrals.** On by default. Optional Text variables: `REFERRALS` (`off` to switch it off),
 `REFERRAL_WELCOME_DEALS` (2), `REFERRAL_REWARD_DEALS` (1), `REFERRAL_MIN_ORDER_NAIRA` (10000, item
@@ -1199,6 +1344,34 @@ Off until you set the Worker variable `BUYER_REQUESTS` to `on`. Then:
 Before switching it on, ask the lawyer to add a clause about buyer-started deals to the Terms and
 the Buyer Terms.
 
+## Partners (NaWho and others)
+
+Marketplaces and communities that send TrustGap sellers and buyers. Phase 1 is links only: the partner
+never holds money, checks identities or sees anyone's details, and never names EscrowPay (EscrowPay
+agreement, clause 11.4). On the partner's site the wording is "Protected by TrustGap".
+
+**Admin → Partners** lists each partner with its sellers, paid orders, money handled, disputes and the
+commission earned. NaWho is already set up (10% of the TrustGap fee, 12 months, new sellers start at
+₦200,000). Open a partner to copy its links and change its settings.
+
+The links to give the partner:
+
+1. **Seller sign-up:** `https://trustgap.co/seller/signup.html?partner=nawho`. The account is tagged
+   with the partner and starts on its lower deal limit. Sellers verify on TrustGap as usual.
+2. **"Buy safely with TrustGap" on a listing:**
+   `https://trustgap.co/request.html?to=SELLER-HANDLE&item=ITEM&price=PRICE&source=nawho`. The partner
+   fills in the seller's TrustGap handle, the item and the price (URL-encoded); the buyer can change
+   them. It needs Buyer requests on (`BUYER_REQUESTS = on`).
+3. **"Protected by TrustGap" on a seller:** a link to their trust profile, `https://trustgap.co/s/SELLER-HANDLE`.
+
+**Sign-ups open:** while TrustGap is invite-only (`SOFT_LAUNCH = on`), the partner's sign-up link lets
+sellers in only after you tick "Sign-ups open" on its page. Leave it off until the agreement is signed.
+
+**Commission:** the partner's percentage of the fee TrustGap actually received (after any discount), on
+its sellers' completed deals with no dispute, for the set months after each seller joined. The page
+shows it by month; pay it from there. **Deal limits:** raise a partner seller's limit on Admin → Sellers
+after a few clean deals ("Change deal limit"). "Set partner" tags a seller who joined some other way.
+
 ## Seller photos, trust profiles and receipts
 
 Both are off until launch. The database tables come with the Worker update (migrations 0039 and
@@ -1353,3 +1526,195 @@ links to them are "See the real problem" on `buyers.html` and `sellers.html`.
   `early_access_signup` (Meta Pixel **Lead**) with `via` = `lp_buy` or `lp_sell`.
 - Change the copy in the two HTML files, then run `python3 tools/seo.py` and
   `python3 tools/security.py`. Keep the survey numbers and sources in step with the survey report.
+
+## Every Worker setting (complete reference)
+
+Every setting the Worker reads, checked against the code on 25 Dec 2026. Set them in Cloudflare →
+Workers & Pages → **trustgap-api** → Settings → **Variables and Secrets**.
+
+- **Text**: a plain variable. Safe to see.
+- **Secret**: choose the type **Secret**. Never put these in GitHub, in `wrangler.toml` or in a chat.
+- **Binding**: not a variable. Added under Settings → **Bindings** (or in `wrangler.toml`).
+
+Leave a setting out to use its default. A value you type always wins over the default, so delete a
+variable rather than leaving an old number in it. The box at the top of **Admin → Orders** warns about most mistakes.
+"TrustGap now" is the value for the live set-up (EscrowPay, your own riders, KudiSMS, Resend).
+
+### Bindings
+
+| Name | Type | What it is |
+|---|---|---|
+| `DB` | Binding (D1) | The database `trustgap`. Required. |
+| `FLOOD_POST`, `FLOOD_ANY` | Binding (rate limit) | The flood guard: 60 form sends per 10 seconds and 600 requests a minute per visitor. In `wrangler.toml`; see "Turnstile and the flood guard". |
+| `PHOTOS` | Binding (R2) | Optional. Stores photos in R2 instead of the database. See "Photos in Cloudflare R2". |
+| Cron trigger `*/5 * * * *` | Trigger | Runs the timers every 5 minutes (payouts, reminders, expiries). Required. |
+
+### Core (required)
+
+| Name | Type | Default | TrustGap now | What it does |
+|---|---|---|---|---|
+| `TEST_MODE` | Text | `true` | `false` | `true` shows the test banner and lets simulators run. `false` is live. |
+| `APP_SECRET` | Secret | none (required when live) | set | Signs logins, links and fingerprints. A long random string. Never change it once live: every link and login stops working. |
+| `ADMIN_PASSWORD` | Secret | `admin` in test mode only | set | The admin login password. |
+| `ADMIN_RECOVERY_CODE` | Secret | none | set | At least 12 characters, kept offline. Lets you into admin if the SMS code can't reach you. |
+| `ADMIN_ALERT_PHONE` | Text | none | your phone | Gets the admin login code and staff alerts: disputes, wrong transfer amounts, rider links, partner problems, ID help. |
+| `SITE_URL` | Text | `http://localhost:8080` | `https://trustgap.co` | The website's address, used in every link sent. |
+| `API_URL` | Text | `http://localhost:8787` | `https://api.trustgap.co` | The Worker's address, used for webhooks and return links. |
+| `ALLOWED_ORIGINS` | Text | none | `https://trustgap.co,https://www.trustgap.co,https://trustgap.pages.dev,https://trustgap-co.github.io` | Websites allowed to call the Worker, separated by commas. |
+
+### Partners: which company does what
+
+| Name | Type | Default | TrustGap now | What it does |
+|---|---|---|---|---|
+| `PAYMENT_PROVIDER` | Text | `mock` | `escrowpay` | `escrowpay`, `flutterwave`, `payluk` or `mock` (the simulator). |
+| `LOGISTICS_PROVIDER` | Text | `manual` | `manual` | `manual` (your own riders, with rider links) or `fez`. |
+| `IDENTITY_PROVIDER` | Text | `mock` | (ignored) | `monnify` or `mock`. Ignored with EscrowPay, which checks IDs itself. |
+| `SMS_PROVIDER` | Text | KudiSMS when its key is set | unset | `make` sends SMS through Make.com even when `KUDISMS_API_KEY` is set. |
+| `ALLOW_LIVE_PAYMENTS` | Text | unset | unset | Flutterwave and Payluk only: must be `true` before a live key can take real money. EscrowPay doesn't use it. |
+
+### EscrowPay (payments and ID checks), section 6
+
+| Name | Type | Default | What it does |
+|---|---|---|---|
+| `ESCROWPAY_API_KEY` | Secret | none | `sk_live_…` (live) or `sk_test_…` (sandbox). Never the `pk_…` key. |
+| `ESCROWPAY_WEBHOOK_SECRET` | Secret | none | The signing secret for `https://api.trustgap.co/webhooks/escrowpay`. |
+| `ESCROWPAY_WEBHOOK_SECRET_PREVIOUS` | Secret | none | The old secret while you rotate it, so no webhook is lost. Delete it afterwards. |
+| `ESCROWPAY_COMMISSION` | Text | on | `off` stops TrustGap's share being taken as marketplace commission at each release (it then stays held). Leave it unset. |
+| `ESCROWPAY_BANK_NAME` | Text | `Rubies MFB` | The bank name shown with pay-in account numbers if EscrowPay doesn't send one. |
+| `ESCROWPAY_API_BASE` | Text | EscrowPay's API | Only to point at a different EscrowPay address. Leave unset. |
+| `ID_ATTEMPTS` | Text | `2` | Tries per ID type for sellers (NIN, BVN, CAC), as EscrowPay advises. Then the team gets a task. |
+| `ID_CHECK_FEE_NAIRA` | Text | `80` | What one NIN/BVN check costs, for the ledger. |
+| `BUYER_VERIFICATION` | Text | on with EscrowPay | `true` tries buyer ID checks with the simulator in test mode. EscrowPay always requires them. |
+| `REQUIRE_SELLER_ID` | Text | `true` | Sellers must verify their ID before making links. Always on with EscrowPay. |
+
+### Fees, limits and money rules
+
+| Name | Type | Default | What it does |
+|---|---|---|---|
+| `FEE_PERCENT` | Text | `4` | The TrustGap fee, as a percentage of the item price. |
+| `FEE_MIN_NAIRA` | Text | `1000` | The smallest fee. |
+| `FEE_CAP_NAIRA` | Text | `50000` | The largest fee (`0` = no cap). |
+| `FEE_TIER_NAIRA`, `FEE_PERCENT_ABOVE` | Text | unset | A lower rate above a price, e.g. `200000` and `2`. Unset: one rate for all. |
+| `MAX_DEAL_NAIRA` | Text | `3000000` | The largest item price a seller can set themselves. The admin can raise it per seller. |
+| `TRANSACTION_LIMIT_NAIRA` | Text | EscrowPay's: ₦3,000,000 | The most a buyer can pay in one order. Set it when EscrowPay raises your tier (`0` = none). |
+| `MIN_PRICE_DELIVERY_MULTIPLE` | Text | `2` | The item price must be at least this many times the delivery fee (`0` = off). |
+| `DISPUTE_FEE_NAIRA` | Text | `15000` | The largest dispute fee, paid by whoever is at fault (`0` = off). |
+| `DISPUTE_FEE_PERCENT` | Text | `4` | Dispute fee as a percentage of the item price. |
+| `DISPUTE_FEE_MIN_NAIRA` | Text | `1000` | The smallest dispute fee. |
+| `REFUND_FEE_NAIRA` | Text | `40` | Taken off a refund up to ₦50,000 (the payout charge). |
+| `REFUND_FEE_LARGE_NAIRA` | Text | `70` | Taken off a refund above ₦50,000. |
+| `SETTLEMENT_HOURS` | Text | `0` with EscrowPay | Hours a payout waits after payment. Leave unset. |
+| `TEAM_DISPUTE_CAP_NAIRA` | Text | `200000` | Customer relations members decide disputes only up to this order size. |
+
+### Delivery
+
+| Name | Type | Default | What it does |
+|---|---|---|---|
+| `DELIVERY_SAME_STATE_NAIRA` | Text | `3000` | Your own riders: what a delivery in the same state costs you. |
+| `DELIVERY_OTHER_STATE_NAIRA` | Text | `6000` | Your own riders: what a delivery to another state costs you. |
+| `DELIVERY_VAT_PERCENT` | Text | `7.5` | VAT added to your riders' price. |
+| `DELIVERY_MARGIN_PERCENT` | Text | `15` | TrustGap's margin on top of the courier's cost. |
+| `DELIVERY_MARGIN_MIN_NAIRA` | Text | `500` | The smallest margin. |
+| `DELIVERY_MARGIN_CAP_NAIRA` | Text | `2000` | The largest margin. |
+| `DISPATCH_PHOTOS` | Text | `2` | Photos the seller must take before booking pickup (`0` to `3`). |
+| `DELIVERY_OVERDUE_DAYS` | Text | `7` | Days after dispatch before an unconfirmed delivery goes to the team. |
+| `RETURN_PICKUP_DAYS` | Text | `3` | Days the buyer has to hand a return to the rider. |
+| `ETA_SAME_STATE_HOURS` | Text | `24-48` | Estimated delivery inside a state. |
+| `ETA_SAME_STATE_REMOTE_HOURS` | Text | `72` | The same, for remote areas. |
+| `ETA_OTHER_STATE_WORKING_DAYS` | Text | `3-7` | Estimated delivery between states. |
+| `ETA_BUSY_UNTIL` | Text | `2027-01-31` | Shows "busy season, allow a little longer" until this date (`""` = off). |
+| `FEZ_USER_ID`, `FEZ_PASSWORD`, `FEZ_SECRET_KEY` | Secret | none | Fez Delivery, section 7. |
+| `FEZ_API_BASE` | Text | Fez sandbox | Fez's live address (ask Fez) when you go live. |
+
+### Orders and timing
+
+| Name | Type | Default | What it does |
+|---|---|---|---|
+| `INSPECTION_HOURS` | Text | `24` | The default inspection window on a new link: `12`, `24`, `48` or `72`. |
+| `PAYMENT_TIMEOUT_MINUTES` | Text | `60` | How long an unpaid checkout stays open. |
+| `TRANSFER_ACCOUNT_MINUTES` | Text | `30` | How long a pay-in account number lasts (EscrowPay allows at most 30). |
+| `TRANSFER_ACCOUNT_NAME` | Text | `TrustGap` | Flutterwave only: the name on the pay-in account. |
+| `PAY_BY_TRANSFER` | Text | always on with EscrowPay | Flutterwave only: `true` once virtual accounts are switched on. |
+| `CONFIRM_REMINDERS` | Text | `on` | "Happy with it? Confirm now" texts during inspection (`off` stops them). |
+| `HOLD_ALERT_DAYS` | Text | `60,80,87,90` | Days an order has been held before you get a reminder. |
+
+### Messages (SMS and email), sections 3, 3a, 3b
+
+| Name | Type | Default | What it does |
+|---|---|---|---|
+| `KUDISMS_API_KEY` | Secret | none | KudiSMS. Turns direct SMS on. |
+| `KUDISMS_SENDER_ID` | Text | `TrustGap` | Your approved sender ID. |
+| `KUDISMS_ROUTE` | Text | `corporate` | `corporate` (reaches DND numbers) or `bulk`. |
+| `KUDISMS_PROMO_SENDER_ID` | Text | the sender ID | Sender ID for promotional (bulk) messages. |
+| `OTP_DAILY_LIMIT` | Text | `300` | Most login codes sent in a day across everyone: a cap on SMS spend if abused. |
+| `SMS_PRICE_NAIRA` | Text | `5` | Price of one SMS page, for the announcement cost estimate. |
+| `RESEND_API_KEY` | Secret | none | Resend. Turns direct email on. |
+| `EMAIL_FROM` | Text | Resend's test sender | e.g. `TrustGap <hello@trustgap.co>`, on your verified domain. |
+| `EMAIL_REPLY_TO` | Text | none | Where replies go, e.g. `support@trustgap.co`. |
+| `RESEND_API_BASE` | Text | Resend's API | Leave unset. |
+| `MAKE_WEBHOOK_URL` | Secret | none | Make.com scenario for SMS/email when KudiSMS or Resend isn't set. |
+| `MAKE_WEBHOOK_SECRET` | Secret | none | Signs what TrustGap sends to Make. |
+| `ANNOUNCE_PER_RUN` | Text | `20` | Announcement messages sent per timer run (1 to 200). |
+| `EA_SEQUENCE_DAILY_LIMIT` | Text | `80` | Early-access emails sent per day. |
+
+### Features you switch on or off
+
+| Name | Type | Default | What it does |
+|---|---|---|---|
+| `SOFT_LAUNCH` | Text | off | `on`: only early-access members you let in can open a seller account. |
+| `BUYER_REQUESTS` | Text | off | `on`: buyers can start a deal and send the seller a request. |
+| `SELLER_PHOTOS` | Text | off | `on`: sellers can add a photo or logo (checked by the team first). |
+| `TRUST_PROFILES` | Text | off | `on`: public seller trust profiles at trustgap.co/s/name. |
+| `STATUS_RECEIPTS` | Text | off | `on`: receipts for completed orders and their check page. |
+| `BUYER_RECEIPTS` | Text | off | `on`: receipts for buyers. |
+| `REFERRALS` | Text | on | `off` switches seller referrals off. |
+| `REFERRAL_WELCOME_DEALS` | Text | `2` | Half-fee deals for a seller who joins with a link. |
+| `REFERRAL_REWARD_DEALS` | Text | `1` | Half-fee deals for the inviter per active seller. |
+| `REFERRAL_MIN_ORDER_NAIRA` | Text | `10000` | The first order that counts must be at least this. |
+| `REFERRAL_CREDIT_DAYS` | Text | `90` | Days before half-fee deals expire. |
+| `REFERRAL_AMBASSADOR_AT` | Text | `5` | Active invites to become an Ambassador. |
+| `BUYER_REFERRALS` | Text | on | `off` switches buyer referrals off. |
+| `BUYER_REFERRALS_START` | Text | the day after `PROMO_ENDS` | When buyer referrals start (YYYY-MM-DD). |
+| `BUYER_REFERRAL_REWARDS` | Text | `1` | Half-fee orders per buyer reward. |
+| `PROMO_CODE` | Text | `EARLYGAP` | The early-access code: 50% off the fee once (`""` = off). |
+| `PROMO_ENDS` | Text | `2027-02-28` | Last day the code works (Lagos time). |
+| `PROMO_MAX_USES` | Text | `1000` | Total uses of the code. |
+| `EA_INVITE_SELLER_CAP`, `EA_INVITE_BUYER_CAP` | Text | `5`, `3` | Early-access invite rewards per member. |
+
+### Website helpers and integrations
+
+| Name | Type | Default | What it does |
+|---|---|---|---|
+| `TURNSTILE_SITE_KEY` | Text | none | Cloudflare Turnstile's public site key. |
+| `TURNSTILE_SECRET_KEY` | Secret | none | Turns the "are you a person?" check on. |
+| `ANTHROPIC_API_KEY` | Secret | none | Turns the "Ask TrustGap" chat assistant on. |
+| `ASSISTANT` | Text | on | `off` hides the assistant even with a key. |
+| `ASSISTANT_MODEL` | Text | `claude-haiku-5-5` | The model the assistant uses. |
+| `ASSISTANT_DAILY_LIMIT` | Text | `1500` | Most assistant answers per day. |
+| `GOOGLE_REVIEW_URL` | Text | your review link | The "Leave a review" link. |
+| `GOOGLE_PLACE_ID` | Text | none | Your Google business, to show reviews on the home page. |
+| `GOOGLE_PLACES_API_KEY` | Secret | none | Google Places key for the reviews. |
+| `GOOGLE_REVIEWS_CACHE_MINUTES` | Text | `60` | How long reviews are kept before fetching again. |
+| `GOOGLE_SHEET_ID` | Text | none | The Google Sheet for the read-only copy, section 4. |
+| `GOOGLE_SERVICE_ACCOUNT_EMAIL` | Text | none | The service account that writes to the Sheet. |
+| `GOOGLE_PRIVATE_KEY` | Secret | none | That service account's private key. |
+| `LEADS_WEBHOOK_URL` | Secret | none | Make.com address that receives survey and early-access answers. |
+| `CHECKOUT_LOGO_URL` | Text | the site icon | Flutterwave only: logo on its checkout page. |
+| `CHECKOUT_PAYMENT_OPTIONS` | Text | `card` | Flutterwave only: what its checkout offers (`all` = everything). |
+
+### Older or switched-off partners
+
+Only needed if you switch to them. See sections 5, 6b and "Payluk".
+
+| Name | Type | What it does |
+|---|---|---|
+| `MONNIFY_API_KEY`, `MONNIFY_SECRET_KEY` | Secret | Monnify NIN checks (not used with EscrowPay). |
+| `MONNIFY_BASE_URL` | Text | Default `https://api.monnify.com`. |
+| `FLW_SECRET_KEY`, `FLW_WEBHOOK_HASH` | Secret | Flutterwave payments. |
+| `FLW_API_BASE` | Text | Default Flutterwave's v3 API. |
+| `PAYLUK_SECRET_KEY`, `PAYLUK_WEBHOOK_SECRET` | Secret | Payluk payments. |
+| `PAYLUK_HOUSE_EMAIL`, `PAYLUK_HOUSE_PHONE` | Text | TrustGap's own Payluk account details (both required with Payluk). |
+| `PAYLUK_FEE_PERCENT`, `PAYLUK_FEE_CAP_NAIRA` | Text | Defaults `2` and `10000` (a check only). |
+| `PAYLUK_PAYOUT_FEE_NAIRA` | Text | Default `100`, kept back for Payluk's payout charge. |
+| `PAYLUK_MAX_DELIVERY_DAYS` | Text | Default `30`. |
+| `PAYLUK_API_BASE`, `PAYLUK_ACCOUNT_PATH`, `PAYLUK_TEST_BANK_URL` | Text | Leave unset. |
